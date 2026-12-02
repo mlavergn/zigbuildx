@@ -24,6 +24,7 @@ pub const Tool = struct {
         .{ .name = "deps", .run = mod.deps.Deps.command },
         .{ .name = "docs-patch", .run = mod.docs.Docs.command },
         .{ .name = "docs-serve", .run = mod.docs.DocsServer.command },
+        .{ .name = "package", .run = mod.packaging.PackageRun.command },
         .{ .name = "pin", .run = mod.deps.Deps.pin },
         .{ .name = "restore", .run = mod.deps.Deps.restore },
         .{ .name = "vendor", .run = mod.deps.Vendor.command },
@@ -64,7 +65,7 @@ pub fn main(init: std.process.Init) !void {
         std.process.exit(1);
     }
     Tool.dispatch(init, args[1..]) catch |err| switch (err) {
-        error.AutodocChanged, error.DepsFailed, error.InvalidArguments => std.process.exit(1),
+        error.AutodocChanged, error.DepsFailed, error.InvalidArguments, error.PackageFailed, error.ToolFailed => std.process.exit(1),
         else => return err,
     };
 }
@@ -73,7 +74,7 @@ pub fn main(init: std.process.Init) !void {
 // Unit Tests
 
 test "every command is unique and listed in the usage line" {
-    try std.testing.expectEqualStrings("usage: zigbuildx <command> [args]; commands: deps, docs-patch, docs-serve, pin, restore, vendor", Tool.usage);
+    try std.testing.expectEqualStrings("usage: zigbuildx <command> [args]; commands: deps, docs-patch, docs-serve, package, pin, restore, vendor", Tool.usage);
     for (Tool.commands, 0..) |entry, i| {
         for (Tool.commands[i + 1 ..]) |other| try std.testing.expect(!std.mem.eql(u8, entry.name, other.name));
     }

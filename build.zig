@@ -30,6 +30,14 @@ pub const AppOpens = mod.platform.AppOpens;
 pub const Android = mod.platform.Android;
 /// An Android ABI and its Zig target; see `src/platform/android_abi.zig`.
 pub const AndroidAbi = mod.platform.AndroidAbi;
+/// Builds installable packages (`.deb`, `.rpm`, `.dmg`) from `package.zon` and the build's artifacts; see `src/packaging/package.zig`.
+pub const Package = mod.packaging.Package;
+/// What `Package.add` packages; named, for a value built outside the literal.
+pub const PackageOptions = mod.packaging.PackageOptions;
+/// A file `PackageOptions` installs under `/usr`; named, for a list built outside the literal.
+pub const PackageFile = mod.packaging.PackageFile;
+/// A shared library `PackageOptions` installs; named, for a list built outside the literal.
+pub const PackageLibrary = mod.packaging.PackageLibrary;
 /// Extends Zig's generated documentation; see `src/docs/docs.zig`.
 pub const Docs = mod.docs.Docs;
 

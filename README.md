@@ -14,6 +14,7 @@ Nothing acts unless a `build.zig` calls it.
 | `Xcode` | Finds an Apple platform's SDK (macOS, iOS, tvOS, visionOS, watchOS), sets a macOS deployment floor, links frameworks, assembles `.xcframework`s |
 | `Swift` | Builds a Swift dylib that a Zig package links against |
 | `App` | Installs a GUI executable as its platform expects: a macOS `.app` bundle, or a Linux desktop entry and icon |
+| `Package` | Builds installable packages from `package.zon` and the build's artifacts: a `.deb` and an `.rpm` for Linux, a `.dmg` for macOS |
 | `Android` | Builds Android native libraries against the NDK |
 | `Docs` | Includes private declarations in Zig's generated documentation, and serves a site locally with no `python3` |
 
@@ -29,6 +30,8 @@ Nothing acts unless a `build.zig` calls it.
     platform for iOS, tvOS, visionOS or watchOS.
   - `Android`: the Android SDK's NDK.
   - `App`: nothing; it runs no tool, so a macOS bundle builds on any host.
+  - `Package`: nothing for `.deb` and `.rpm`, written in process on any
+    host; a macOS host for a `.dmg` (`hdiutil`).
 
 ## Setup
 
@@ -169,8 +172,8 @@ if (xcf) |dir| b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir
 ```
 
 Install a GUI executable: on macOS `Hello.app` at the top of the prefix
-(unsigned: signing, and the `.dmg` or installer around the app, are a
-packager's; `LSMinimumSystemVersion` is the `-Dmacos-min` floor, else 13.0), on
+(unsigned: signing is a packager's, and `Package` builds the `.dmg`;
+`LSMinimumSystemVersion` is the `-Dmacos-min` floor, else 13.0), on
 Linux `bin/Hello` with `share/applications/Hello.desktop` and the icon,
 elsewhere the executable alone, under its artifact name. `.opens` says what
 a Linux launcher may hand the app (`.file` writes `Exec=Hello %f`; the default
@@ -187,6 +190,53 @@ const install = zigbuildx.App.addInstall(b, app, null); // or pass zigbuildx.App
 b.step("app", "Install the app").dependOn(install);
 b.getInstallStep().dependOn(install);
 ```
+
+Build installable packages with `zig build package`, into `zig-out/package/`:
+a `.deb` and an `.rpm` for a Linux target, a `.dmg` of the app for macOS.
+Linux packages install under `/usr`: programs in `bin`, libraries in
+`lib/<name>` (the programs get an `$ORIGIN/../lib/<name>` rpath), an app's
+desktop entry and icon under `share`, and `.files` wherever `.dest` says
+under `/usr`. The `.deb` and `.rpm` are written in process on any host,
+owned by root and dated 0, so the same build packs to the same bytes; a
+`.dmg` (the `.app` and an `/Applications` link) needs a Mac and holds the
+app alone: `.programs`, `.libraries` and `.files` are for Linux, and an
+app's `linux_subdir` is for `App.addInstall` only. Nothing is signed. Call
+it once, after the artifacts:
+
+```zig
+_ = zigbuildx.Package.add(b, .{
+    .programs = &.{exe}, // usr/bin/<artifact name>
+    .libraries = &.{.{ .path = lib.getEmittedBin(), .name = "libgreet.so.1" }},
+    .files = &.{.{ .path = b.path("README.md"), .dest = "share/doc/hello/README.md" }},
+    .app = app, // optional: desktop entry and icon on Linux, the .app in a .dmg on macOS
+});
+```
+
+What the package says about itself comes from `package.zon` beside
+`build.zig.zon`, when there is one. Every field is optional:
+
+```zig
+.{
+    .name = "hello", // default: build.zig.zon's .name, lower-case, '_' as '-'
+    .version = "1.2.0", // default: build.zig.zon's .version
+    .release = "1", // the .rpm release
+    .summary = "Says hello", // default: the name
+    .description = "Says hello.\n\nTwice.", // default: the summary
+    .maintainer = "Example <dev@example.com>", // default: "Unknown"
+    .license = "MIT", // default: "Unknown"
+    .homepage = "https://example.com",
+    .deb_depends = .{"libc6 (>= 2.31)"},
+    .rpm_requires = .{"glibc >= 2.31"},
+}
+```
+
+A pre-release `-` is written `~` (`1.2.0-rc.1` becomes `1.2.0~rc.1`), which
+both formats sort before `1.2.0`. An unknown field, a bad name or version,
+a control character in a field (the description may hold line breaks and
+tabs), two files at one path, or a target with no package format fails only
+`zig build package`. rpm 6 refuses an unsigned package by default: install
+it with `dnf install ./hello-1.2.0-1.x86_64.rpm` (which warns) or
+`rpm -i --nosignature`, or sign it first.
 
 Swift, Android and docs:
 

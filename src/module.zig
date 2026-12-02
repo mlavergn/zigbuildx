@@ -6,7 +6,7 @@ const builtin = @import("builtin");
 /// Whether this code is compiled in Debug mode.
 pub const is_debug = builtin.mode == .debug;
 
-/// Generic helpers the extensions share, knowing nothing of manifests: `File`, `Git`.
+/// Generic helpers the extensions share, knowing nothing of manifests: `File`, `Git`, `RPath`.
 pub const core = @import("core/module.zig");
 /// Sibling and worktree dependencies, distribution builds and vendoring: `Deps`, `Sync`, `Stage`, `Vendor`, ….
 pub const deps = @import("deps/module.zig");
@@ -14,6 +14,8 @@ pub const deps = @import("deps/module.zig");
 pub const platform = @import("platform/module.zig");
 /// Zig's generated documentation, extended and served: `Docs`, `DocsServer`.
 pub const docs = @import("docs/module.zig");
+/// Installable packages of what the build makes: `Package`, `Deb`, `Rpm`, `Dmg`.
+pub const packaging = @import("packaging/module.zig");
 /// Fixtures for the tests: `TestTree`, `ZipBuilder`.
 pub const testing = @import("testing/module.zig");
 /// The host tool's command dispatch.

@@ -41,7 +41,7 @@ pub const ToolArtifact = @import("tool_artifact.zig").ToolArtifact;
 
 // Other folders, for this folder's files.
 
-/// Generic helpers: `File`, `Git`.
+/// Generic helpers: `File`, `Git`, `RPath`.
 pub const core = @import("../module.zig").core;
 /// Test fixtures: `TestTree`, `ZipBuilder`.
 pub const testing = @import("../module.zig").testing;

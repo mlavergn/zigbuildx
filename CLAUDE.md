@@ -16,10 +16,13 @@ imported from other projects' `build.zig` instead of copied into each one.
   branch on `b.graph.host`, so a Windows-only mistake compiles on macOS;
   `make cross` catches it.
 - **No dependencies.** `build.zig.zon` `.dependencies` stays empty.
-- **The app, not the installer.** `App` makes the app, laid out as its
-  platform runs it (a `.app`, a desktop entry); the installer or container
-  around it (`.dmg`, `.pkg`, `.deb`, `.msi`, `.apk`), signing and
-  notarization are a separate packager's. 4.0.0 removed `Pkg` and `Apk`.
+- **Unsigned packages, not releases.** `App` makes the app, laid out as its
+  platform runs it (a `.app`, a desktop entry); `Package` wraps what the
+  build makes in an unsigned `.deb`, `.rpm` or `.dmg`. Signing,
+  notarization, publishing, and formats that are useless unsigned or need
+  a signer to build (`.pkg`, `.apk`) are a separate packager's, which
+  takes zigbuildx's output. 4.0.0 removed `Pkg` and `Apk`; 7.2.0 brought
+  the formats back as `Package`.
 - **It is a base module.** Never name a project that depends on zigbuildx,
   in code, docs or examples: zigbuildx knows nothing about its consumers.
   Use generic names (`../mylib`, `../a`) in examples.
@@ -65,6 +68,18 @@ zig fetch --save=zigbuildx ../zigbuildx   # from the scratch package
   `open -n`; `-Dmacos-min` reaches `LSMinimumSystemVersion`; a bad identifier
   fails with its message; `-Dtarget=x86_64-linux-gnu` (with and without
   `linux_subdir`) and `-Dtarget=x86_64-windows` show the other layouts.
+- **`Package`:** the same scratch consumer with a program, a fake library,
+  a file and the `App`, without and then with a `package.zon`:
+  `-Dtarget=aarch64-linux-musl` (podman's machine is arm64, so the programs
+  run), then in Debian (`docker.io/library/debian:trixie-slim`) `dpkg-deb
+  --info`/`--contents`, `dpkg -i`, run it, `dpkg --verify`, `dpkg -r`; in
+  Fedora (`registry.fedoraproject.org/fedora:latest`, rpm 6) `rpm -qip`,
+  `rpm -Kv` (both SHA-256 digests OK), `rpm -qplv`, `rpm -qpR`,
+  `rpm -i --nosignature`, run it, `rpm -V`, `rpm -e`, and `dnf install
+  --disablerepo='*'`. The slim Debian image excludes `/usr/share/doc`, so
+  `dpkg --verify` lists those files as missing. On macOS, the native target
+  gives the `.dmg`: `hdiutil verify`, attach it, `plutil -lint`, run the app.
+  Creating, editing and deleting `package.zon` must each re-run `build()`.
 - **Android:** no SDK is installed, and none should be. Point `ANDROID_HOME`
   at a fake tree holding `ndk/<v>/toolchains/llvm/prebuilt/<host>/sysroot`;
   linking libc needs the real NDK, so check `configure` from the failing
@@ -89,7 +104,8 @@ zig fetch --save=zigbuildx ../zigbuildx   # from the scratch package
 
 ```
 build.zig              the public surface: re-exports Deps, Git, Xcode, Swift,
-                       App, AppBundle, AppFile, AppOpens, Android, AndroidAbi
+                       App, AppBundle, AppFile, AppOpens, Android, AndroidAbi,
+                       Package, PackageOptions, PackageFile, PackageLibrary
                        and Docs;
                        installs the host tool
 src/module.zig         the barrel the tests compile: each folder as a namespace
@@ -119,12 +135,22 @@ src/platform/          target platforms' SDKs and toolchains, and the app
   app.zig              App: a GUI executable's macOS `.app` or Linux desktop entry
   android.zig          Android: the NDK
   android_abi.zig      AndroidAbi: an ABI and its Zig target
+src/packaging/         installable packages of what the build makes
+  package.zig          Package: `zig build package`, the formats for the target, the /usr layout
+  package_info.zig     PackageInfo: `package.zon`, its defaults and checks
+  package_run.zig      PackageRun: the host tool's `package` command
+  payload.zig          Payload: the files and their directories, sorted; gzip
+  payload_file.zig     PayloadFile: one file or directory a package installs
+  deb.zig              Deb: a `.deb`, in process
+  rpm.zig              Rpm: an `.rpm`, in process
+  dmg.zig              Dmg: a `.dmg` of an `.app`, by `ditto` and `hdiutil`
 src/docs/
   docs.zig             Docs: autodoc with private declarations, and `addServe`
   docs_server.zig      DocsServer: the host tool's `docs-serve`, a loopback static server
 src/core/              generic helpers (see *Generic helpers stay generic*)
   git.zig              Git: one thin wrapper per git command
   file.zig             File: file-system primitives the others share
+  rpath.zig            RPath: a special rpath added to a module once
 src/testing/
   test_tree.zig        TestTree: git repositories and a consumer, for the tests
   zip_builder.zig      ZipBuilder: in-memory zips for the tests
@@ -142,7 +168,7 @@ folder's barrel re-exports its own types, so code reads `mod.Sync` beside
 `sync.zig`; under an `// Other folders` comment it re-exports, through
 `../module.zig`, the namespaces of the other folders its files use, so code
 reads `mod.core.Git` from `deps/`. `src/module.zig` holds the namespaces
-(`core`, `deps`, `platform`, `docs`, `testing`), so each type is documented
+(`core`, `deps`, `platform`, `packaging`, `docs`, `testing`), so each type is documented
 once, in its own folder's barrel. `tool.zig` stays in `src/`: it is the host
 tool's root, and Zig refuses an import above a module root's directory. A new
 folder gets a barrel, an entry here, and a namespace in `src/module.zig`; a
@@ -203,8 +229,9 @@ additions to ZIGSTYLE:
   `ToolArtifact.add(b)` finds this zigbuildx among the runner's packages by
   type identity (its `build.zig`'s `Deps` is this `Deps`), so a consumer may
   name the dependency anything.
-- **Generic helpers stay generic.** `Git` and `File` know nothing about
-  manifests, stamps or archives; `Deps` and `ZipArchive` own the policy.
+- **Generic helpers stay generic.** `Git`, `File` and `RPath` know nothing
+  about manifests, stamps, archives or packages; `Deps`, `ZipArchive`,
+  `App` and `Package` own the policy.
 
 ### How the extensions work
 
@@ -491,6 +518,52 @@ additions to ZIGSTYLE:
   set without `opens` it is refused, as the app would be offered files it is
   never handed. Off macOS and Linux the executable
   keeps its artifact name, not `name`.
+- **`Package` (`Package.add`):** declares `package`, so call it once.
+  The target is the app's executable's, else the first program's (every
+  program must share it): Linux gets a `.deb` and an `.rpm`, macOS a
+  `.dmg` (needs `.app` and a macOS host), anything else a failure. Each is
+  a host tool run (`PackageRun`): `zigbuildx package <deb|rpm> <out>
+  <package.zon> <arch> --file=<mode>:<dest>=<path>...`, every file a file
+  argument, so its contents are a step input, and every mode on the command
+  line, so a Windows host (no executable bit) packs the same bytes; `dmg
+  <out> <app> <volume>` takes the bundle as a directory argument, which is
+  safe because `App.addBundle`'s `WriteFile` directory is named by its
+  contents. The layout is `/usr`, as Debian and Fedora policy require
+  (`/usr/local` is the admin's, and launchers read only `share/applications`
+  under `/usr` and `/usr/local`): programs in `bin` under their artifact
+  names, the app's executable as `bin/<app name>` with
+  `share/applications/<app name>.desktop` (`App.addDesktopEntry`, whose
+  step fails on App's problems) and the hicolor icon, libraries in
+  `lib/<package>/` with an `$ORIGIN/../lib/<package>` rpath added once
+  (`RPath`, which `App` uses for its frameworks rpath too) to the programs
+  and the app, and `.files` under `/usr`. `AppBundle.linux_subdir` is for
+  installs and is ignored here; on macOS `programs`, `libraries` and `files`
+  are ignored, as a `.dmg` holds the app alone. The `.deb` owns every
+  directory (dpkg counts them); the `.rpm` owns only directories named after
+  the package (`usr/lib/<name>`, `usr/share/doc/<name>`), as rpmbuild
+  packages do. `package.zon` (`PackageInfo`) is parsed by `std.zon` (an
+  unknown field fails), completed from `build.zig.zon` (`Manifest`), checked,
+  and written back compact to a `WriteFile` for the tool, so both read one
+  parse (the tool's limit, `max_serialized_bytes`, allows for escaping).
+  ZON strings may hold any byte (`\x00`), so every field refuses control
+  characters, the description all but line breaks and tabs: a NUL ends an
+  `.rpm` header string early. `File.isContainedPath` refuses them in paths
+  too.
+  `build()` tracks it with `dependOnFileContents` when it exists and the
+  root's entries (`dependOnDirectoryContents`) when it does not, since
+  tracking a missing file fails configuration; the root's entries change
+  once more when `zig-out/` first appears. Versions: every `-` becomes `~`,
+  which dpkg and rpm sort before the release. The `.deb`:
+  `ar` of `debian-binary`, `control.tar.gz` (`control`,
+  `md5sums`) and `data.tar.gz`. The `.rpm`: lead, signature header (SHA-1
+  and SHA-256 of the header, MD5 of header and payload, sizes) padded to 8,
+  the main header (an immutable region; entries sorted by tag, data aligned
+  and ascending, `SOURCERPM` set, since rpm treats a header without it as a
+  source package; `rpmlib(TildeInVersions)` when the version has `~`), then
+  a gzipped `newc` cpio with `./` names. Dates are 0, so the same input
+  packs to the same bytes. The `.dmg`: `ditto` the
+  bundle and link `/Applications` in `<out>.stage`, `hdiutil create
+  -format UDZO`, remove the stage.
 - **`Android`:** the SDK from `ANDROID_HOME`, `ANDROID_SDK_ROOT` or Android
   Studio's default, the NDK from `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT` or
   the newest under the SDK. `configure` adds a libc file and 16 KB pages;
@@ -550,7 +623,13 @@ additions to ZIGSTYLE:
   Before the push, `zig fetch .` here puts the same hash in the global cache
   for local builds. Consumers pin a tag with its commit (`?ref=v4.1.0#<commit>`),
   so a release that rewrites history breaks their URLs.
-- **Compatibility:** 7.1.0 adds `Deps.lazyImport`; nothing else changes.
+- **rpm 6 refuses unsigned packages** (`%_pkgverify_level` is `all`):
+  `rpm -i` fails with "no signature" unless given `--nosignature`, while
+  `dnf install ./x.rpm` warns and installs. Signing stays a packager's.
+- **Compatibility:** 7.2.0 adds `Package`, `PackageOptions`,
+  `PackageFile`, `PackageLibrary` and `App.addDesktopEntry`; `package`
+  is declared only by `Package.add`, so nothing changes for a consumer
+  that does not call it. 7.1.0 adds `Deps.lazyImport`; nothing else changes.
   7.0.0 needs no consumer change: it moves `src/` into
   folders. 6.6.0 adds `AppBundle.opens`, `AppBundle.mime_types`
   and `AppOpens`, defaulting to the bare `Exec=` and no `MimeType=` of 6.4.0;
@@ -619,8 +698,15 @@ reaches `std.debug.print` does not compile for Apple's other platforms.
   (push and shell) on `std.Io.net`, plus RSA signing of the auth token with
   `~/.android/adbkey` (`std.crypto.ff`; std can only verify RSA). Open: a
   test device, a missing key, and whether it belongs in its own package.
-- **Rejected for `App`:** signing (ad hoc included), `.dmg`s and
-  notarization (a packager's, under *The app, not the installer*); a universal `lipo`
+- **`.msi` for `Package`:** waits for a `wixl`-compatible builder; msitools'
+  `wixl` builds one only from WiX source, and no in-process MSI writer
+  exists.
+- **Rejected for `Package`:** signing of any kind, notarization, `.pkg` and
+  `.apk` (a packager's, under *Unsigned packages, not releases*); install
+  scripts; a `/usr/local` or `/opt` layout (policy forbids the first, and
+  launchers find no desktop entry in either).
+- **Rejected for `App`:** signing (ad hoc included) and notarization (a
+  packager's, under *Unsigned packages, not releases*); a universal `lipo`
   bundle; `Exec=` arguments other than the `opens` field code; a
   `linux_subdir` for other targets.
 - **Rejected for `vendor`:** shipping a working tree's uncommitted changes

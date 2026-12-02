@@ -96,6 +96,21 @@ pub const File = struct {
         }
     }
 
+    /// Reports whether `path` stays inside the directory it is joined to.
+    ///
+    /// - `path`: A relative path (`en.lproj/Main.strings`).
+    /// - Returns: `true` when it is non-empty, not absolute or drive-qualified, with no empty, `.` or `..` part and no control character.
+    pub fn isContainedPath(path: []const u8) bool {
+        if (std.mem.findScalar(u8, path, ':') != null) return false;
+        // A control character (a line break, a NUL) would end or split the name in what records it.
+        for (path) |c| if (std.ascii.isControl(c)) return false;
+        var parts = std.mem.splitAny(u8, path, "/\\");
+        while (parts.next()) |part| {
+            if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
+        }
+        return true;
+    }
+
     /// Reports whether `name` is one of `skip`.
     ///
     /// - `name`: An entry's name.
@@ -177,4 +192,12 @@ test "copyTree copies files and links, leaving out skipped names at any depth" {
     }
     // A second copy merges into the first.
     try File.copyTree(allocator, io, try std.Io.Dir.path.join(allocator, &.{ root, "src" }), dest, &.{".git"});
+}
+
+test "isContainedPath refuses paths that leave their directory" {
+    try std.testing.expect(File.isContainedPath("data.txt"));
+    try std.testing.expect(File.isContainedPath("en.lproj/Main.strings"));
+    for ([_][]const u8{ "", "/etc/passwd", "..", "a/../b", "./a", "a//b", "a/", "C:\\x", "a\\..\\b", "a\nb", "a\x00b", "a\x1bb" }) |path| {
+        try std.testing.expect(!File.isContainedPath(path));
+    }
 }

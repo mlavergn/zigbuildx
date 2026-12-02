@@ -4,6 +4,8 @@ const std = @import("std");
 
 /// File-system primitives the extensions share.
 pub const File = @import("file.zig").File;
+/// Special rpaths on a module, added once.
+pub const RPath = @import("rpath.zig").RPath;
 /// Runs `git` for the build.
 pub const Git = @import("git.zig").Git;
 /// Where a new worktree's HEAD goes.

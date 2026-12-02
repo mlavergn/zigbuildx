@@ -23,6 +23,11 @@ pub const Android = @import("android.zig").Android;
 /// An Android ABI and its Zig target.
 pub const AndroidAbi = @import("android_abi.zig").AndroidAbi;
 
+// Other folders, for this folder's files.
+
+/// Generic helpers the extensions share: `File`, `Git`, `RPath`.
+pub const core = @import("../module.zig").core;
+
 test {
     std.testing.refAllDecls(@This());
 }

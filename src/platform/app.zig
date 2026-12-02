@@ -1,4 +1,5 @@
 const std = @import("std");
+const mod = @import("module.zig");
 
 /// A file placed in an app bundle under its own name.
 pub const AppFile = struct {
@@ -119,11 +120,7 @@ pub const App = struct {
         if (options.icns) |icns| _ = files.addCopyFile(icns, b.fmt("{s}/Resources/{s}.icns", .{ contents, options.name }));
         for (options.resources) |file| _ = files.addCopyFile(file.path, b.fmt("{s}/Resources/{s}", .{ contents, file.name }));
         for (options.frameworks) |file| _ = files.addCopyFile(file.path, b.fmt("{s}/Frameworks/{s}", .{ contents, file.name }));
-        // Special, not a path: normalizing would collapse `@executable_path/..`. Once, as a
-        // consumer may add it itself.
-        if (options.frameworks.len != 0 and !Self.hasRPath(options.exe.root_module, Self.frameworks_rpath)) {
-            options.exe.root_module.addRPathSpecial(Self.frameworks_rpath);
-        }
+        if (options.frameworks.len != 0) mod.core.RPath.addOnce(options.exe.root_module, Self.frameworks_rpath);
         return files.getDirectory().path(b, bundle);
     }
 
@@ -151,6 +148,18 @@ pub const App = struct {
                 return &install.step;
             },
         }
+    }
+
+    /// Writes the app's Linux desktop entry, `<name>.desktop`, for a packager to place.
+    ///
+    /// - `b`: The build graph.
+    /// - `options`: The app.
+    /// - Returns: The entry; the step writing it fails while the options have a problem.
+    pub fn addDesktopEntry(b: *std.Build, options: AppBundle) std.Build.LazyPath {
+        const files = b.addWriteFiles();
+        files.step.name = b.fmt("desktop entry {s}", .{options.name});
+        if (Self.addProblemFail(b, options)) |fail| files.step.dependOn(fail);
+        return files.add(b.fmt("{s}.desktop", .{options.name}), Self.desktopText(b.allocator, options) catch @panic("OOM"));
     }
 
     /// Creates the Linux install: the executable, its desktop entry and its icon.
@@ -186,19 +195,6 @@ pub const App = struct {
     fn addProblemFail(b: *std.Build, options: AppBundle) ?*std.Build.Step {
         const message = Self.problem(b.allocator, options) catch @panic("OOM") orelse return null;
         return &b.addFail(message).step;
-    }
-
-    /// Reports whether `module` already has the special rpath `rpath`.
-    ///
-    /// - `module`: The module.
-    /// - `rpath`: The special rpath (`@executable_path/../Frameworks`).
-    /// - Returns: `true` when one of its rpaths is `rpath`.
-    fn hasRPath(module: *const std.Build.Module, rpath: []const u8) bool {
-        for (module.rpaths.items) |existing| switch (existing) {
-            .special => |special| if (std.mem.eql(u8, special, rpath)) return true,
-            .lazy_path => {},
-        };
-        return false;
     }
 
     /// Returns the executable's target, or the host's when its module has none.
@@ -243,11 +239,11 @@ pub const App = struct {
         if (options.mime_types.len != 0 and options.opens == .nothing) {
             return try allocator.print("{s}: mime_types needs opens, or the app is offered files it is never handed", .{options.name});
         }
-        if (options.linux_subdir.len != 0 and !Self.isContainedPath(options.linux_subdir)) {
+        if (options.linux_subdir.len != 0 and !mod.core.File.isContainedPath(options.linux_subdir)) {
             return try allocator.print("{s}: linux_subdir \"{s}\" must be a relative path with no . or .. part", .{ options.name, options.linux_subdir });
         }
         for ([_][]const AppFile{ options.frameworks, options.resources }) |files| for (files) |file| {
-            if (!Self.isContainedPath(file.name)) return try allocator.print("{s}: bundle file name \"{s}\" must be a relative path with no . or .. part", .{ options.name, file.name });
+            if (!mod.core.File.isContainedPath(file.name)) return try allocator.print("{s}: bundle file name \"{s}\" must be a relative path with no . or .. part", .{ options.name, file.name });
         };
         return null;
     }
@@ -274,19 +270,6 @@ pub const App = struct {
     fn isValidIdentifier(identifier: []const u8) bool {
         if (identifier.len == 0) return false;
         for (identifier) |c| if (!std.ascii.isAlphanumeric(c) and c != '.' and c != '-') return false;
-        return true;
-    }
-
-    /// Reports whether `path` stays inside the directory it is joined to.
-    ///
-    /// - `path`: A relative path (`en.lproj/Main.strings`).
-    /// - Returns: `true` when it is non-empty, not absolute or drive-qualified, with no empty, `.` or `..` part and no line break.
-    fn isContainedPath(path: []const u8) bool {
-        if (std.mem.findAny(u8, path, ":\r\n") != null) return false;
-        var parts = std.mem.splitAny(u8, path, "/\\");
-        while (parts.next()) |part| {
-            if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
-        }
         return true;
     }
 
@@ -613,14 +596,6 @@ test "linuxPath puts the layout under linux_subdir" {
     const nested = try App.linuxPath(allocator, "Hello", "share/applications/Hello.desktop");
     defer allocator.free(nested);
     try std.testing.expectEqualStrings("Hello/share/applications/Hello.desktop", nested);
-}
-
-test "isContainedPath refuses paths that leave their directory" {
-    try std.testing.expect(App.isContainedPath("data.txt"));
-    try std.testing.expect(App.isContainedPath("en.lproj/Main.strings"));
-    for ([_][]const u8{ "", "/etc/passwd", "..", "a/../b", "./a", "a//b", "a/", "C:\\x", "a\\..\\b", "a\nb" }) |path| {
-        try std.testing.expect(!App.isContainedPath(path));
-    }
 }
 
 test "desktopText quotes an Exec name with a space and escapes a comment's backslash" {
