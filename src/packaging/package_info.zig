@@ -1,4 +1,5 @@
 const std = @import("std");
+const mod = @import("module.zig");
 
 /// What a package says about itself: a project's `package.zon`, every field optional.
 ///
@@ -9,6 +10,8 @@ const std = @import("std");
 ///     .maintainer = "Example <dev@example.com>",
 ///     .license = "MIT",
 ///     .homepage = "https://example.com",
+///     .product_name = "Hello",
+///     .product_bundle_identifier = "com.example.hello",
 ///     .deb_depends = .{"libc6 (>= 2.31)"},
 ///     .rpm_requires = .{"glibc >= 2.31"},
 /// }
@@ -47,6 +50,15 @@ pub const PackageInfo = struct {
     license: []const u8 = unknown,
     /// The project's web page; empty for none.
     homepage: []const u8 = "",
+    /// The app's name as people see it, Xcode's `PRODUCT_NAME`, for a `build()`
+    /// that names its `AppBundle` from it (`Package.readInfo`): the `.app` and
+    /// its executable, the desktop entry's `Name`. `Package.add` refuses an app
+    /// named otherwise. Empty for none.
+    product_name: []const u8 = "",
+    /// The app's bundle identifier, reverse DNS (`com.example.hello`), Xcode's
+    /// `PRODUCT_BUNDLE_IDENTIFIER`, for the `AppBundle`'s `identifier` likewise.
+    /// Empty for none.
+    product_bundle_identifier: []const u8 = "",
     /// `.deb` dependencies, each as `Depends` spells one (`libc6 (>= 2.31)`).
     deb_depends: []const []const u8 = &.{},
     /// `.rpm` requirements, each a name with an optional comparison (`glibc >= 2.31`).
@@ -110,6 +122,12 @@ pub const PackageInfo = struct {
         if (Self.hasControl(self.description, "\n\t")) return try allocator.print("{s}: description holds a control character other than a line break or tab", .{file_name});
         for ([_]struct { []const u8, []const u8 }{ .{ "maintainer", self.maintainer }, .{ "license", self.license } }) |field| {
             if (std.mem.trim(u8, field[1], " \t").len == 0) return try allocator.print("{s}: {s} is empty", .{ file_name, field[0] });
+        }
+        if (self.product_name.len != 0 and !mod.platform.App.isValidName(self.product_name)) {
+            return try allocator.print("{s}: product_name \"{s}\" must not be . or .., with no / \\ \" ` $ % or line break", .{ file_name, self.product_name });
+        }
+        if (self.product_bundle_identifier.len != 0 and !mod.platform.App.isValidIdentifier(self.product_bundle_identifier)) {
+            return try allocator.print("{s}: product_bundle_identifier \"{s}\" must be reverse DNS of letters, digits, '.' and '-' (com.example.app)", .{ file_name, self.product_bundle_identifier });
         }
         for (self.deb_depends) |depend| {
             if (std.mem.trim(u8, depend, " \t").len == 0 or std.mem.findScalar(u8, depend, ',') != null or Self.hasControl(depend, "")) {
@@ -213,8 +231,10 @@ test "parse reads the fields given and refuses an unknown one" {
     const allocator = arena.allocator();
     // SAFETY: parse fills it before returning error.ParseZon, the only path that reads it.
     var diagnostics: std.zon.parse.Diagnostics = undefined;
-    const info = try PackageInfo.parse(allocator, ".{ .summary = \"Says hello\", .deb_depends = .{\"libc6\"} }", &diagnostics);
+    const info = try PackageInfo.parse(allocator, ".{ .summary = \"Says hello\", .product_name = \"Hello\", .product_bundle_identifier = \"com.example.hello\", .deb_depends = .{\"libc6\"} }", &diagnostics);
     try std.testing.expectEqualStrings("Says hello", info.summary);
+    try std.testing.expectEqualStrings("Hello", info.product_name);
+    try std.testing.expectEqualStrings("com.example.hello", info.product_bundle_identifier);
     try std.testing.expectEqualStrings("libc6", info.deb_depends[0]);
     try std.testing.expectEqualStrings(PackageInfo.unknown, info.license);
     try std.testing.expectEqualStrings("1", info.release);
@@ -288,6 +308,8 @@ test "problem names the first bad field" {
         .{ .{ .name = "hello", .version = "1.0.0", .license = " " }, "license is empty" },
         .{ .{ .name = "hello", .version = "1.0.0", .deb_depends = &.{"a, b"} }, "deb_depends entry \"a, b\"" },
         .{ .{ .name = "hello", .version = "1.0.0", .rpm_requires = &.{"glibc 2"} }, "rpm_requires entry \"glibc 2\"" },
+        .{ .{ .name = "hello", .version = "1.0.0", .product_name = "a/b" }, "product_name \"a/b\"" },
+        .{ .{ .name = "hello", .version = "1.0.0", .product_bundle_identifier = "com example" }, "product_bundle_identifier \"com example\"" },
     };
     for (cases) |case| {
         const message = (try case[0].problem(allocator)).?;

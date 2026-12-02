@@ -100,6 +100,18 @@ pub const Package = struct {
         return self;
     }
 
+    /// Reads `package.zon`, completed from `build.zig.zon`, for an `AppBundle` named from its `product_*` fields.
+    /// Call `add` even when it is null: its step names the problem.
+    ///
+    /// - `b`: The build graph.
+    /// - Returns: The fields, or null when either file cannot be read or a field is wrong.
+    pub fn readInfo(b: *std.Build) ?mod.PackageInfo {
+        // SAFETY: loadInfo sets it whenever it returns no problem, the only case that reads it.
+        var info: mod.PackageInfo = undefined;
+        const found = Self.loadInfo(b, &info) catch @panic("OOM");
+        return if (found == null) info else null;
+    }
+
     /// Reads `package.zon` and `build.zig.zon` into `info`, declaring what `build()` read.
     ///
     /// - `b`: The build graph.
@@ -152,6 +164,9 @@ pub const Package = struct {
                 if (app.exe == exe) return try allocator.print("{s}: .app installs its own executable; leave it out of .programs", .{exe.name});
             }
         }
+        if (options.app) |app| {
+            if (try Self.appMismatch(allocator, app, info)) |message| return message;
+        }
         switch (target.os.tag) {
             .linux => {
                 for ([_]struct { []const u8, ?[]const u8 }{ .{ "deb", mod.Deb.arch(target) }, .{ "rpm", mod.Rpm.arch(target) } }) |format| {
@@ -173,6 +188,22 @@ pub const Package = struct {
                 if (b.graph.host.result.os.tag != .macos) return try allocator.print("{s}: a .dmg needs macOS's hdiutil; build it on a Mac", .{info.name});
             },
             else => return try allocator.print("{s}: zigbuildx makes no package for {s}", .{ info.name, @tagName(target.os.tag) }),
+        }
+        return null;
+    }
+
+    /// Describes how the app differs from what `package.zon` names it, as the build's failure message.
+    ///
+    /// - `allocator`: Owns the message.
+    /// - `app`: The app being packaged.
+    /// - `info`: What the package says about itself, checked.
+    /// - Returns: The message, or null when `package.zon` names no app or names this one; allocation errors.
+    fn appMismatch(allocator: std.mem.Allocator, app: mod.platform.AppBundle, info: *const mod.PackageInfo) !?[]const u8 {
+        if (info.product_name.len != 0 and !std.mem.eql(u8, app.name, info.product_name)) {
+            return try allocator.print("{s}: the app is named \"{s}\", but {s}'s product_name is \"{s}\"", .{ info.name, app.name, mod.PackageInfo.file_name, info.product_name });
+        }
+        if (info.product_bundle_identifier.len != 0 and !std.mem.eql(u8, app.identifier, info.product_bundle_identifier)) {
+            return try allocator.print("{s}: the app's identifier is \"{s}\", but {s}'s product_bundle_identifier is \"{s}\"", .{ info.name, app.identifier, mod.PackageInfo.file_name, info.product_bundle_identifier });
         }
         return null;
     }
@@ -266,9 +297,9 @@ pub const Package = struct {
         const plain = mod.PayloadFile.file_mode;
         for (options.programs) |exe| try entries.append(allocator, .{ .path = exe.getEmittedBin(), .dest = try allocator.print("usr/bin/{s}", .{exe.name}), .mode = executable });
         if (options.app) |app| {
-            try entries.append(allocator, .{ .path = app.exe.getEmittedBin(), .dest = try allocator.print("usr/bin/{s}", .{app.name}), .mode = executable });
-            try entries.append(allocator, .{ .path = mod.platform.App.addDesktopEntry(b, app), .dest = try allocator.print("usr/share/applications/{s}.desktop", .{app.name}), .mode = plain });
-            if (app.png) |png| try entries.append(allocator, .{ .path = png, .dest = try allocator.print("usr/share/icons/hicolor/{s}/apps/{s}.png", .{ mod.platform.App.linux_icon_size, app.name }), .mode = plain });
+            try entries.append(allocator, .{ .path = app.exe.getEmittedBin(), .dest = try allocator.print("usr/bin/{s}", .{app.linuxName()}), .mode = executable });
+            try entries.append(allocator, .{ .path = mod.platform.App.addDesktopEntry(b, app), .dest = try allocator.print("usr/share/applications/{s}.desktop", .{app.linuxName()}), .mode = plain });
+            if (app.png) |png| try entries.append(allocator, .{ .path = png, .dest = try allocator.print("usr/share/icons/hicolor/{s}/apps/{s}.png", .{ mod.platform.App.linux_icon_size, app.linuxName() }), .mode = plain });
         }
         for (options.libraries) |library| try entries.append(allocator, .{ .path = library.path, .dest = try allocator.print("usr/lib/{s}/{s}", .{ info.name, library.name }), .mode = plain });
         for (options.files) |file| try entries.append(allocator, .{ .path = file.path, .dest = try allocator.print("usr/{s}", .{file.dest}), .mode = if (file.executable) executable else plain });
@@ -306,4 +337,20 @@ test "overlaps catches a repeated path and a file where a directory goes" {
     try std.testing.expect(Package.overlaps("usr/bin/a", "usr/bin"));
     try std.testing.expect(!Package.overlaps("usr/bin/a", "usr/bin/ab"));
     try std.testing.expect(!Package.overlaps("usr/bin/a", "usr/lib/a"));
+}
+
+test "appMismatch holds the app to the name and identifier package.zon gives" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    // SAFETY: appMismatch reads only the name and identifier, never `exe`.
+    const app: mod.platform.AppBundle = .{ .name = "Hello", .identifier = "com.example.hello", .version = "1.2.0", .exe = undefined };
+    const unnamed = mod.PackageInfo{ .name = "hello", .version = "1.2.0" };
+    try std.testing.expectEqual(null, try Package.appMismatch(allocator, app, &unnamed));
+    const named = mod.PackageInfo{ .name = "hello", .version = "1.2.0", .product_name = "Hello", .product_bundle_identifier = "com.example.hello" };
+    try std.testing.expectEqual(null, try Package.appMismatch(allocator, app, &named));
+    const renamed = mod.PackageInfo{ .name = "hello", .version = "1.2.0", .product_name = "Howdy" };
+    try std.testing.expect(std.mem.find(u8, (try Package.appMismatch(allocator, app, &renamed)).?, "product_name is \"Howdy\"") != null);
+    const moved = mod.PackageInfo{ .name = "hello", .version = "1.2.0", .product_bundle_identifier = "com.example.howdy" };
+    try std.testing.expect(std.mem.find(u8, (try Package.appMismatch(allocator, app, &moved)).?, "product_bundle_identifier is \"com.example.howdy\"") != null);
 }

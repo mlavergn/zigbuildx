@@ -6,7 +6,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 zigbuildx is a library of Zig build system extensions: logic `std.Build` lacks,
 imported from other projects' `build.zig` instead of copied into each one.
-`README.md` covers setup and usage.
+
+- **`README.md` is the overview; this file is the implementation.** The
+  README tells a consumer what zigbuildx is and is not, what each
+  extension does, and how to set it up, configure it and call it, with
+  the refusals and steps a consumer meets. How it works (file layouts,
+  algorithms, locks, the Zig 0.17 behaviour each choice rests on, how to
+  check a change) goes here. A change updates both: the README in a
+  consumer's terms, this file with the mechanism.
 
 - **Zig 0.17, 0.17.1 or later.** A `comptime` guard in `build.zig` refuses any
   other minor release, and 0.17.0. Several extensions work around 0.17.0 defects (see
@@ -105,8 +112,8 @@ zig fetch --save=zigbuildx ../zigbuildx   # from the scratch package
 ```
 build.zig              the public surface: re-exports Deps, Git, Xcode, Swift,
                        App, AppBundle, AppFile, AppOpens, Android, AndroidAbi,
-                       Package, PackageOptions, PackageFile, PackageLibrary
-                       and Docs;
+                       Package, PackageOptions, PackageFile, PackageLibrary,
+                       PackageInfo and Docs;
                        installs the host tool
 src/module.zig         the barrel the tests compile: each folder as a namespace
 src/tool.zig           Tool: the host tool's main and command dispatch
@@ -374,8 +381,9 @@ additions to ZIGSTYLE:
   `<prefix>/vendor/`. It reads no git remote (only Zig fetches, a `.url`
   dependency its global cache lacks) and touches no working tree, under
   `.zig-cache/zigbuildx-vendor/vendor.lock`: the root's HEAD is exported to
-  `.zig-cache/zigbuildx-vendor/<top>/` (`.name` and `.version` must be plain
-  file-name text, since `<top>` is deleted and recreated), and
+  `.zig-cache/zigbuildx-vendor/<top>/` (`.name` and `.version` must be
+  letters, digits and `._+-`, not starting with `.` (`isPlainName`), since
+  `<top>` is deleted and recreated; no `.version` gives `0.0.0`), and
   `Stage` runs with `local` (export each `../x` checkout's HEAD, or copy an
   `.archive` unpack; no `.clone` needed), `target` (the export: its manifest
   is rewritten and its `zig-pkg/` filled, while paths still resolve from
@@ -492,13 +500,17 @@ additions to ZIGSTYLE:
   `WriteFile` for a macOS target, from any host (null otherwise; frameworks
   add the `@executable_path/../Frameworks` rpath). `addInstall` installs it at
   `<prefix>/<name>.app`, where a packager looks for it; a Linux target gets
-  `bin/<name>`, `share/applications/<name>.desktop` and a 256×256
+  `bin/<linux name>`, `share/applications/<linux name>.desktop` and a 256×256
   `share/icons/hicolor` PNG, under `linux_subdir` when set; anything else gets
-  the artifact alone. Unsigned: signing is the packager's. Both version keys are
-  `version` without a `-`/`+` suffix; `LSMinimumSystemVersion` is the target
+  the artifact alone. The Linux name (`AppBundle.linuxName`) is `linux_name`,
+  else `name`; it also gives `Exec=`, `Icon=` and `StartupWMClass=`, while
+  the desktop entry's `Name=` stays `name`, what people see. Unsigned:
+  signing is the packager's. Both version keys are `version` without a
+  `-`/`+` suffix; `LSMinimumSystemVersion` is the target
   query's `os_version_min` (`-Dmacos-min`), else 13.0, never the resolved
-  version, which is the host's on a native build. A bad name (empty, `.`,
-  `..`, or holding `/ \ " ` $ %` or a line break), identifier, version, a line
+  version, which is the host's on a native build. A bad name or `linux_name`
+  (empty, `.`, `..`, or holding `/ \ " ` $ %` or a line break: `App.isValidName`,
+  public for `PackageInfo`, as is `isValidIdentifier`), identifier, version, a line
   break in a desktop value, `mime_types` without `opens`, or a bundle file
   name or `linux_subdir` that leaves its directory (`WriteFile` and installs join `..` as given) is one
   `b.addFail` step that every step it would write through depends on (on
@@ -531,8 +543,8 @@ additions to ZIGSTYLE:
   contents. The layout is `/usr`, as Debian and Fedora policy require
   (`/usr/local` is the admin's, and launchers read only `share/applications`
   under `/usr` and `/usr/local`): programs in `bin` under their artifact
-  names, the app's executable as `bin/<app name>` with
-  `share/applications/<app name>.desktop` (`App.addDesktopEntry`, whose
+  names, the app's executable as `bin/<linux name>` with
+  `share/applications/<linux name>.desktop` (`App.addDesktopEntry`, whose
   step fails on App's problems) and the hicolor icon, libraries in
   `lib/<package>/` with an `$ORIGIN/../lib/<package>` rpath added once
   (`RPath`, which `App` uses for its frameworks rpath too) to the programs
@@ -548,7 +560,15 @@ additions to ZIGSTYLE:
   ZON strings may hold any byte (`\x00`), so every field refuses control
   characters, the description all but line breaks and tabs: a NUL ends an
   `.rpm` header string early. `File.isContainedPath` refuses them in paths
-  too.
+  too. `product_name` and `product_bundle_identifier` (Xcode's
+  `PRODUCT_NAME` and `PRODUCT_BUNDLE_IDENTIFIER`, empty unless set, checked
+  by `App`'s own checks) let `build()` name its `AppBundle` from
+  `package.zon`: `Package.readInfo` runs the same `loadInfo` as `add`
+  (declaring the file the same way) and answers null on any problem, so a
+  consumer falls back and still calls `add`, whose step names it;
+  `PackageInfo` is re-exported for that return and the fallback. When set,
+  `add` refuses an app whose `name` or `identifier` differs
+  (`appMismatch`).
   `build()` tracks it with `dependOnFileContents` when it exists and the
   root's entries (`dependOnDirectoryContents`) when it does not, since
   tracking a missing file fails configuration; the root's entries change
@@ -626,7 +646,11 @@ additions to ZIGSTYLE:
 - **rpm 6 refuses unsigned packages** (`%_pkgverify_level` is `all`):
   `rpm -i` fails with "no signature" unless given `--nosignature`, while
   `dnf install ./x.rpm` warns and installs. Signing stays a packager's.
-- **Compatibility:** 7.2.0 adds `Package`, `PackageOptions`,
+- **Compatibility:** 7.3.0 adds `package.zon`'s `product_name` and
+  `product_bundle_identifier`, `Package.readInfo`, `PackageInfo`,
+  `AppBundle.linux_name`, and the public `App.isValidName` and
+  `App.isValidIdentifier`; nothing changes for a consumer that sets none of
+  them. 7.2.0 adds `Package`, `PackageOptions`,
   `PackageFile`, `PackageLibrary` and `App.addDesktopEntry`; `package`
   is declared only by `Package.add`, so nothing changes for a consumer
   that does not call it. 7.1.0 adds `Deps.lazyImport`; nothing else changes.

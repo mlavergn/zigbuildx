@@ -38,6 +38,8 @@ pub const PackageOptions = mod.packaging.PackageOptions;
 pub const PackageFile = mod.packaging.PackageFile;
 /// A shared library `PackageOptions` installs; named, for a list built outside the literal.
 pub const PackageLibrary = mod.packaging.PackageLibrary;
+/// What a project's `package.zon` says, as `Package.readInfo` hands it to `build()`.
+pub const PackageInfo = mod.packaging.PackageInfo;
 /// Extends Zig's generated documentation; see `src/docs/docs.zig`.
 pub const Docs = mod.docs.Docs;
 
