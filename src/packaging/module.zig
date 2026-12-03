@@ -1,4 +1,4 @@
-//! Barrel for `src/packaging/`: installable packages of what the build makes (`.deb`, `.rpm`, `.dmg`).
+//! Barrel for `src/packaging/`: installable packages of what the build makes (`.deb`, `.rpm`, `.dmg`, and a signed `.ipa`).
 
 const std = @import("std");
 
@@ -24,6 +24,18 @@ pub const Deb = @import("deb.zig").Deb;
 pub const Rpm = @import("rpm.zig").Rpm;
 /// Writes a plain macOS disk image of an `.app`.
 pub const Dmg = @import("dmg.zig").Dmg;
+/// Builds an iOS or tvOS app and, signed for a device, its `.ipa`.
+pub const Ipa = @import("ipa.zig").Ipa;
+/// What `Ipa.add` builds.
+pub const IpaOptions = @import("ipa.zig").IpaOptions;
+/// How `Ipa.add` signs the bundle, through zigcodesign.
+pub const IpaSigning = @import("ipa.zig").IpaSigning;
+/// Where `Ipa.add` puts the app and the `.ipa`.
+pub const IpaOutput = @import("ipa.zig").IpaOutput;
+/// An iOS or tvOS platform, device or Simulator, and its names.
+pub const IpaPlatform = @import("ipa_platform.zig").IpaPlatform;
+/// The host tool's `ipa` command.
+pub const IpaRun = @import("ipa_run.zig").IpaRun;
 
 // Other folders, for this folder's files.
 

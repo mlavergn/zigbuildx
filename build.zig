@@ -40,6 +40,14 @@ pub const PackageFile = mod.packaging.PackageFile;
 pub const PackageLibrary = mod.packaging.PackageLibrary;
 /// What a project's `package.zon` says, as `Package.readInfo` hands it to `build()`.
 pub const PackageInfo = mod.packaging.PackageInfo;
+/// Builds an iOS or tvOS app and, signed for a device through zigcodesign, its `.ipa`.
+pub const Ipa = mod.packaging.Ipa;
+/// What `Ipa.add` builds.
+pub const IpaOptions = mod.packaging.IpaOptions;
+/// How `Ipa.add` signs the bundle: an identity's files, a provisioning profile, entitlements.
+pub const IpaSigning = mod.packaging.IpaSigning;
+/// Where `Ipa.add` puts the app and the `.ipa`.
+pub const IpaOutput = mod.packaging.IpaOutput;
 /// Extends Zig's generated documentation; see `src/docs/docs.zig`.
 pub const Docs = mod.docs.Docs;
 

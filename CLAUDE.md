@@ -23,13 +23,19 @@ imported from other projects' `build.zig` instead of copied into each one.
   branch on `b.graph.host`, so a Windows-only mistake compiles on macOS;
   `make cross` catches it.
 - **No dependencies.** `build.zig.zon` `.dependencies` stays empty.
-- **Unsigned packages, not releases.** `App` makes the app, laid out as its
-  platform runs it (a `.app`, a desktop entry); `Package` wraps what the
-  build makes in an unsigned `.deb`, `.rpm` or `.dmg`. Signing,
-  notarization, publishing, and formats that are useless unsigned or need
-  a signer to build (`.pkg`, `.apk`) are a separate packager's, which
-  takes zigbuildx's output. 4.0.0 removed `Pkg` and `Apk`; 7.2.0 brought
-  the formats back as `Package`.
+- **Unsigned output, one signed app, no releases.** `App` makes the app,
+  laid out as its platform runs it (a `.app`, a desktop entry); `Package`
+  wraps what the build makes in an unsigned `.deb`, `.rpm` or `.dmg`.
+  Signing, notarization, publishing, and formats that are useless unsigned
+  or need a signer to build (`.pkg`, `.apk`) are a separate packager's,
+  which takes zigbuildx's output. 4.0.0 removed `Pkg` and `Apk`; 7.2.0
+  brought the formats back as `Package`. The one signed output is `Ipa`
+  (7.4.0, at an owner's request), since an iOS or tvOS app runs nowhere
+  unsigned. It signs only by running zigcodesign, a program the consumer
+  names, with an identity, profile and entitlements from files the
+  consumer names: zigbuildx holds no key, reads no keychain, keeps no
+  store, and uploads nothing (App Store Connect and TestFlight stay the
+  packager's).
 - **It is a base module.** Never name a project that depends on zigbuildx,
   in code, docs or examples: zigbuildx knows nothing about its consumers.
   Use generic names (`../mylib`, `../a`) in examples.
@@ -87,6 +93,21 @@ zig fetch --save=zigbuildx ../zigbuildx   # from the scratch package
   `dpkg --verify` lists those files as missing. On macOS, the native target
   gives the `.dmg`: `hdiutil verify`, attach it, `plutil -lint`, run the app.
   Creating, editing and deleting `package.zon` must each re-run `build()`.
+- **`Ipa`:** a scratch consumer with a trivial `main` built by the patched
+  Zig (`../zig17/stage/zig/zig`, `0.17.1+1`) through `Xcode.configure`, a
+  file, `plist_extra` and an entitlements file: for
+  `-Dtarget=aarch64-tvos.26.0-simulator` signed ad hoc, `plutil -lint`,
+  `codesign --verify --strict -vv`, `codesign -d --entitlements -`, and
+  `xcrun simctl install` on a booted Simulator; for `aarch64-tvos.26.0` with
+  a throwaway identity (`zigcodesign generate-self-signed-certificate
+  --profile apple-distribution --pem-filename …`), `unzip -l` the `.ipa`
+  (`Payload/<name>.app/…` only), `codesign -dvv`, the `DT…` keys, and
+  `otool -l` for `LC_ENCRYPTION_INFO_64` (Zig's linker writes it,
+  `cryptid 0`). Keep the scratch package under a path with a space, give it
+  an asset catalog (a color set will do) and a relative `entitlements` path,
+  and run `zig build` from a subdirectory: `Assets.car` appears, and an
+  edit to the catalog rebuilds it. A real profile and Apple identity are the
+  consumer's to try.
 - **Android:** no SDK is installed, and none should be. Point `ANDROID_HOME`
   at a fake tree holding `ndk/<v>/toolchains/llvm/prebuilt/<host>/sysroot`;
   linking libc needs the real NDK, so check `configure` from the failing
@@ -113,7 +134,8 @@ zig fetch --save=zigbuildx ../zigbuildx   # from the scratch package
 build.zig              the public surface: re-exports Deps, Git, Xcode, Swift,
                        App, AppBundle, AppFile, AppOpens, Android, AndroidAbi,
                        Package, PackageOptions, PackageFile, PackageLibrary,
-                       PackageInfo and Docs;
+                       PackageInfo, Ipa, IpaOptions, IpaSigning, IpaOutput
+                       and Docs;
                        installs the host tool
 src/module.zig         the barrel the tests compile: each folder as a namespace
 src/tool.zig           Tool: the host tool's main and command dispatch
@@ -151,12 +173,18 @@ src/packaging/         installable packages of what the build makes
   deb.zig              Deb: a `.deb`, in process
   rpm.zig              Rpm: an `.rpm`, in process
   dmg.zig              Dmg: a `.dmg` of an `.app`, by `ditto` and `hdiutil`
+  ipa.zig              Ipa: `Ipa.add`, an iOS or tvOS app and its `.ipa`
+                       (IpaOptions, IpaSigning, IpaOutput beside it)
+  ipa_platform.zig     IpaPlatform: iphoneos/…/appletvsimulator and their names
+  ipa_run.zig          IpaRun: the host tool's `ipa` command, by Apple's tools
+                       and zigcodesign
 src/docs/
   docs.zig             Docs: autodoc with private declarations, and `addServe`
   docs_server.zig      DocsServer: the host tool's `docs-serve`, a loopback static server
 src/core/              generic helpers (see *Generic helpers stay generic*)
   git.zig              Git: one thin wrapper per git command
   file.zig             File: file-system primitives the others share
+  process.zig          Process: runs a program the host tool hands work to
   rpath.zig            RPath: a special rpath added to a module once
 src/testing/
   test_tree.zig        TestTree: git repositories and a consumer, for the tests
@@ -236,7 +264,7 @@ additions to ZIGSTYLE:
   `ToolArtifact.add(b)` finds this zigbuildx among the runner's packages by
   type identity (its `build.zig`'s `Deps` is this `Deps`), so a consumer may
   name the dependency anything.
-- **Generic helpers stay generic.** `Git`, `File` and `RPath` know nothing
+- **Generic helpers stay generic.** `Git`, `File`, `Process` and `RPath` know nothing
   about manifests, stamps, archives or packages; `Deps`, `ZipArchive`,
   `App` and `Package` own the policy.
 
@@ -584,6 +612,68 @@ additions to ZIGSTYLE:
   packs to the same bytes. The `.dmg`: `ditto` the
   bundle and link `/Applications` in `<out>.stage`, `hdiutil create
   -format UDZO`, remove the stage.
+- **`Ipa` (`Ipa.add`):** one host tool run (`IpaRun`): `zigbuildx ipa
+  <out> --name= --identifier= --version= --build= --platform=<sdk> --min=
+  --exe=<file arg> [--file=<name>=<file arg>]… [--plist-extra=<file arg>]
+  [--assets=<dir arg> [--app-icon=]] [--zigcodesign= [--certificate=
+  --key=] [--profile=] [--entitlements=]] [--ipa]`, writing
+  `<out>/<name>.app` and, with `--ipa` (a device target signed with an
+  identity), `<out>/<name>.ipa`. The platform (`IpaPlatform.of`) is the
+  executable's target, and `MinimumOSVersion` its stated minimum
+  (`App.osVersionMin`), required. The tool, in order: copies the
+  executable and each `--file` into a flat bundle (`ditto`, which keeps
+  the executable bit); reads the versions (`xcrun --sdk <sdk>
+  --show-sdk-version`/`--show-sdk-build-version`, `xcrun xcodebuild
+  -version`, `sw_vers -buildVersion`) and writes `Info.plist`
+  (`IpaRun.plistText`): the `CFBundle…` keys, `DTCompiler`,
+  `DTPlatform{Build,Name,Version}`, `DTSDK{Build,Name}`, `DTXcode` (major,
+  then one digit each for minor and patch: `16.4` → `1640`),
+  `DTXcodeBuild`, `BuildMachineOSBuild`, `UIDeviceFamily` (3, or 1 and 2),
+  `UILaunchScreen`, `UIRequiredDeviceCapabilities`, then `--plist-extra`
+  (a repeated key wins, being last); compiles the catalog (`actool
+  --compile <app> --platform <sdk> --minimum-deployment-target --app-icon
+  --target-device …`) and merges its partial plist (`PlistBuddy -c "Merge
+  <partial>"`, which skips keys already present); embeds the profile and
+  signs; packs the `.ipa` (`ditto -c -k --norsrc --keepParent` of a
+  `Payload/` copy, which writes no `__MACOSX` entry, extended attributes
+  or not). Signing: the profile is decoded by `security cms -D`, its
+  `application-identifier` checked against `TeamIdentifier` and the bundle
+  identifier (`IpaRun.profileCovers`, `TEAM.*` wildcards) and copied to
+  `embedded.mobileprovision`; its `Entitlements` (`PlistBuddy -x -c "Print
+  :Entitlements"`) are signed in unless `--entitlements` names a file, a
+  wildcard `application-identifier` bound to `TEAM.<identifier>` wherever
+  it appears as a string (`keychain-access-groups` too;
+  `IpaRun.boundEntitlements`); then `zigcodesign sign` in place
+  (`--certificate-der-file`, or `--pem-file` when the certificate holds
+  `-----BEGIN`; `--pem-file <key>`; `--entitlements-xml-file`), ad hoc
+  without an identity. Checks (`Ipa.problem`) fail the step:
+  `App.bundleProblem` (name, identifier, version) and
+  `App.bundleFileProblem`, shared with `App.problem`; a file name with `=`
+  or whose first part is the executable or one of `Ipa.reserved_names`
+  (`Info.plist`, `embedded.mobileprovision`, `_CodeSignature`,
+  `Assets.car`; case ignored, as a Mac's file system ignores it); a
+  Simulator with an identity, a profile without one, half an identity, an
+  empty `zigcodesign`, an icon without assets, and a build number that is
+  not plain numbers.
+- **Why `Ipa` works this way:** everything that reads the toolchain runs
+  in the tool, none at configure time, so a cached configure never holds
+  stale versions. The signing paths are plain arguments, never file
+  arguments, so key bytes never reach the cache manifest; the run's working
+  directory is the package root (`setCwd(b.path("."))`), so they resolve
+  from there wherever `zig build` runs (0.17's Run otherwise inherits the
+  runner's directory, and rebases file arguments to the child's,
+  `Maker/Step/Run.zig`). The run always has side effects: the catalog is a
+  directory argument, hashed by path; Xcode's versions are read as it
+  runs; the identity's files are outside the build; and the unsigned work
+  takes about 0.1 s. `PlistBuddy` splits its commands on spaces, and the
+  partial plist lives in the consumer's cache under any path, so the
+  `Merge` path has white space, quotes and backslashes escaped
+  (`IpaRun.plistBuddyEscaped`). `--file=<name>=<path>` ends the name at the
+  first `=`, hence that refusal. A wildcard profile's entitlements name no
+  app, and a device refuses an app signed with them. `App.bundleVersion`,
+  `bundleProblem`, `bundleFileProblem`, `osVersionMin`, `xmlEscaped` and
+  `lineTerminated` serve both bundles, hence public; the tool runner
+  (`Process`) is shared with `Dmg`.
 - **`Android`:** the SDK from `ANDROID_HOME`, `ANDROID_SDK_ROOT` or Android
   Studio's default, the NDK from `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT` or
   the newest under the SDK. `configure` adds a libc file and 16 KB pages;
@@ -646,7 +736,11 @@ additions to ZIGSTYLE:
 - **rpm 6 refuses unsigned packages** (`%_pkgverify_level` is `all`):
   `rpm -i` fails with "no signature" unless given `--nosignature`, while
   `dnf install ./x.rpm` warns and installs. Signing stays a packager's.
-- **Compatibility:** 7.3.0 adds `package.zon`'s `product_name` and
+- **Compatibility:** 7.4.0 adds `Ipa`, `IpaOptions`, `IpaSigning`,
+  `IpaOutput`, the host tool's `ipa` command and the public
+  `App.bundleVersion`, `bundleProblem`, `bundleFileProblem`,
+  `osVersionMin`, `xmlEscaped` and `lineTerminated`; nothing changes for a
+  consumer that does not call `Ipa.add`. 7.3.0 adds `package.zon`'s `product_name` and
   `product_bundle_identifier`, `Package.readInfo`, `PackageInfo`,
   `AppBundle.linux_name`, and the public `App.isValidName` and
   `App.isValidIdentifier`; nothing changes for a consumer that sets none of
@@ -726,13 +820,19 @@ reaches `std.debug.print` does not compile for Apple's other platforms.
   `wixl` builds one only from WiX source, and no in-process MSI writer
   exists.
 - **Rejected for `Package`:** signing of any kind, notarization, `.pkg` and
-  `.apk` (a packager's, under *Unsigned packages, not releases*); install
-  scripts; a `/usr/local` or `/opt` layout (policy forbids the first, and
-  launchers find no desktop entry in either).
+  `.apk` (a packager's, under *Unsigned output, one signed app, no
+  releases*); install scripts; a `/usr/local` or `/opt` layout (policy
+  forbids the first, and launchers find no desktop entry in either).
 - **Rejected for `App`:** signing (ad hoc included) and notarization (a
-  packager's, under *Unsigned packages, not releases*); a universal `lipo`
-  bundle; `Exec=` arguments other than the `opens` field code; a
-  `linux_subdir` for other targets.
+  packager's, under *Unsigned output, one signed app, no releases*); a
+  universal `lipo` bundle; `Exec=` arguments other than the `opens` field
+  code; a `linux_subdir` for other targets.
+- **`Ipa` beyond an iOS or tvOS app:** visionOS and watchOS (`IpaPlatform`
+  has neither), app extensions, embedded frameworks and dSYMs are not
+  built.
+- **Rejected for `Ipa`:** an identity from a keychain, and uploads (App
+  Store Connect, TestFlight), under *Unsigned output, one signed app, no
+  releases*.
 - **Rejected for `vendor`:** shipping a working tree's uncommitted changes
   (a tarball is commits, so it can be rebuilt from them), formats other than
   `.tar.gz`, and bundling the Zig toolchain (the marker names its version).

@@ -1,5 +1,6 @@
 const std = @import("std");
 const log = std.log.scoped(.zigbuildx_dmg);
+const mod = @import("module.zig");
 const builtin = @import("builtin");
 
 /// Writes a plain macOS disk image: an `.app` and a link to `/Applications` to drag it onto.
@@ -35,29 +36,13 @@ pub const Dmg = struct {
         try cwd.deleteTree(io, stage);
         try cwd.createDirPath(io, stage);
         defer cwd.deleteTree(io, stage) catch |err| log.warn("cannot remove {s} [{any}]", .{ stage, err });
-        try Self.run(allocator, io, &.{ ditto, app, try std.Io.Dir.path.join(allocator, &.{ stage, std.Io.Dir.path.basename(app) }) });
+        try mod.core.Process.run(allocator, io, &.{ ditto, app, try std.Io.Dir.path.join(allocator, &.{ stage, std.Io.Dir.path.basename(app) }) });
         try cwd.symLink(io, "/Applications", try std.Io.Dir.path.join(allocator, &.{ stage, applications_link }), .{ .is_directory = true });
         cwd.deleteFile(io, out) catch |err| switch (err) {
             error.FileNotFound => {},
             else => return err,
         };
-        try Self.run(allocator, io, &.{ hdiutil, "create", "-quiet", "-volname", volume_name, "-srcfolder", stage, "-ov", "-format", format, out });
-    }
-
-    /// Runs a tool and fails when it fails.
-    ///
-    /// - `allocator`: Allocator for its output.
-    /// - `io`: IO for the process.
-    /// - `argv`: The command.
-    /// - Returns: `error.ToolFailed` with its output logged; spawn errors.
-    fn run(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8) !void {
-        const result = try std.process.run(allocator, io, .{ .argv = argv });
-        switch (result.term) {
-            .exited => |code| if (code == 0) return,
-            else => {},
-        }
-        log.err("{s} failed [{any}]:\n{s}{s}", .{ argv[0], result.term, result.stdout, result.stderr });
-        return error.ToolFailed;
+        try mod.core.Process.run(allocator, io, &.{ hdiutil, "create", "-quiet", "-volname", volume_name, "-srcfolder", stage, "-ov", "-format", format, out });
     }
 };
 

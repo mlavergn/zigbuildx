@@ -6,6 +6,8 @@ const std = @import("std");
 pub const File = @import("file.zig").File;
 /// Special rpaths on a module, added once.
 pub const RPath = @import("rpath.zig").RPath;
+/// Runs a program the host tool hands work to, failing when it fails.
+pub const Process = @import("process.zig").Process;
 /// Runs `git` for the build.
 pub const Git = @import("git.zig").Git;
 /// Where a new worktree's HEAD goes.

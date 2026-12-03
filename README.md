@@ -17,8 +17,9 @@ It covers three jobs:
   vendored tarball that needs no network.
 - **Platforms.** Apple SDKs and `.xcframework`s, Swift dylibs, the Android
   NDK, and GUI apps laid out as their platform runs them.
-- **Delivery.** Unsigned `.deb`, `.rpm` and `.dmg` packages, and generated
-  docs that include private declarations, served locally.
+- **Delivery.** What a build hands on: unsigned `.deb`, `.rpm` and `.dmg`
+  packages, a signed iOS or tvOS app and its `.ipa`, and generated docs
+  that include private declarations, served locally.
 
 | Extension | What it does |
 |---|---|
@@ -28,16 +29,24 @@ It covers three jobs:
 | `Swift` | Builds a Swift dylib that a Zig package links against |
 | `App` | Installs a GUI executable as its platform expects: a macOS `.app` bundle, or a Linux desktop entry and icon |
 | `Package` | Builds installable packages from `package.zon` and the build's artifacts: a `.deb` and an `.rpm` for Linux, a `.dmg` for macOS |
+| `Ipa` | Builds an iOS or tvOS app as Xcode would lay it out, signs it through zigcodesign, and packs its `.ipa` |
 | `Android` | Builds Android native libraries against the NDK |
 | `Docs` | Includes private declarations in Zig's generated documentation, and serves the site locally |
 
 ### What it is not
 
-zigbuildx makes what a build produces, unsigned: an `.app` or a desktop
-entry, and `.deb`, `.rpm` or `.dmg` packages. Signing, notarization,
-publishing, and formats that are useless unsigned or need a signer to
-build (`.pkg`, `.apk`) belong to a separate packager, which takes
-zigbuildx's output.
+- **Not a signer.** zigbuildx makes what a build produces, unsigned: an
+  `.app` or a desktop entry, and `.deb`, `.rpm` or `.dmg` packages. The one
+  exception is `Ipa`, since an iOS or tvOS app runs nowhere unsigned: it
+  signs through [zigcodesign](https://github.com/mlavergn/zigcodesign), with
+  an identity and a profile from files the build names. zigbuildx holds no
+  keys, keychain or store of its own.
+- **Not a publisher.** Notarization, uploads (App Store Connect,
+  TestFlight), release publishing, and formats that need a signer to build
+  (`.pkg`, `.apk`) belong to a separate packager, which takes zigbuildx's
+  output.
+- **Not tied to a project.** It knows nothing about the projects that use
+  it: each one calls what it needs from its own `build.zig`.
 
 ## Requirements
 
@@ -53,6 +62,9 @@ zigbuildx's output.
   - `App`: nothing; a macOS bundle builds on any host.
   - `Package`: nothing for `.deb` and `.rpm`, which build on any host; a
     macOS host for a `.dmg`.
+  - `Ipa`: a Mac with Xcode and the iOS or tvOS SDK; zigcodesign to sign.
+    Building the executable itself needs a Zig 0.17.1 patched for those
+    platforms (`0.17.1+1`), as stock 0.17.1 does not compile them.
 
 ## Setup
 
@@ -98,8 +110,8 @@ make vendor     # the end-to-end check of zig build vendor (about a minute), bef
     .dependencies = .{
         // zigbuildx itself, written by `zig fetch --save` or `zig build zigbuildx-pin`
         .zigbuildx = .{
-            .url = "git+https://github.com/mlavergn/zigbuildx?ref=v7.3.0#<commit>",
-            .hash = "zigbuildx-7.3.0-<hash>",
+            .url = "git+https://github.com/mlavergn/zigbuildx?ref=v7.4.0#<commit>",
+            .hash = "zigbuildx-7.4.0-<hash>",
         },
         // A sibling checkout, cloned when ../mylib is missing
         .mylib = .{ .path = "../mylib", .clone = "git@github.com:org/mylib.git" },
@@ -261,6 +273,55 @@ A pre-release version sorts before its release (`1.2.0-rc.1` is written
 package format fails only `zig build package`. rpm 6 refuses an unsigned
 package by default: install it with `dnf install ./hello-1.2.0-1.x86_64.rpm`
 (which warns) or `rpm -i --nosignature`, or sign it first.
+
+### iOS and tvOS apps (`.ipa`)
+
+`Ipa.add` turns an executable built for iOS or tvOS, device or Simulator,
+into `<name>.app` as Xcode would lay it out: an `Info.plist` with the keys
+Xcode writes, the compiled asset catalog and its app icon, and the files
+given. Signed with an identity for a device, it also packs `<name>.ipa`,
+ready for a packager to upload. A Mac with Xcode builds it.
+
+```zig
+const out = zigbuildx.Ipa.add(b, .{
+    .name = "Hello",
+    .identifier = "com.example.hello",
+    .version = zon.version, // CFBundleShortVersionString
+    .build_number = b.option([]const u8, "build-number", "CFBundleVersion") orelse "", // default: the version
+    .exe = exe, // -Dtarget=aarch64-tvos.26.0 (or …-simulator): its minimum is MinimumOSVersion
+    .files = &.{.{ .path = b.path("resources/data.json"), .name = "data.json" }},
+    .assets = b.path("assets/Assets.xcassets"),
+    .app_icon = "App Icon & Top Shelf Image", // tvOS brand assets; AppIcon on iOS
+    .plist_extra = "    <key>UIApplicationSupportsIndirectInputEvents</key><true/>",
+    .signing = .{
+        .zigcodesign = "zigcodesign", // on PATH, or a path
+        .certificate = "../secrets/distribution.cer", // DER (as Apple issues it) or PEM
+        .key = "../secrets/distribution.key.pem", // PKCS#8 PEM
+        .profile = "../secrets/Hello.mobileprovision", // embedded; its entitlements are signed in
+    },
+});
+// out.app is the signed .app (devicectl installs it); out.ipa is the .ipa, null unless signed for a device.
+```
+
+- **Signing:** with `.certificate` and `.key` the app is signed for a
+  device. Without them it is signed ad hoc, as a Simulator runs it, with
+  `.entitlements` naming any entitlements (an app group). Without
+  `.signing` it is left unsigned.
+- **Profiles:** a profile made for another app fails the build. A wildcard
+  profile (`TEAM.*`) is accepted, and the app is signed with its own
+  identifier in place of the wildcard, as Xcode does.
+- **Paths:** the signing paths are absolute or from the package root,
+  whichever directory `zig build` runs in. The identity's files are never
+  copied into the build cache; keep them out of the source tree.
+- **Every build** rebuilds and re-signs the app, so an edited asset catalog
+  or a new Xcode is always picked up.
+- **Refused** when the app is built: a bad name, identifier, version or
+  build number; a target that is not iOS or tvOS, or states no minimum; a
+  Simulator build given an identity, a profile without one, or half an
+  identity; an empty `.zigcodesign`; an `.app_icon` without `.assets`; a
+  file named with `=`, or named like something the bundle already holds
+  (the executable, `Info.plist`, `embedded.mobileprovision`,
+  `_CodeSignature`, `Assets.car`, in any case).
 
 ### Swift, Android and docs
 

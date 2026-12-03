@@ -194,6 +194,96 @@ pub const App = struct {
         return true;
     }
 
+    /// Describes the first thing wrong with what names a bundle, for any platform's bundle.
+    ///
+    /// - `allocator`: Owns the message.
+    /// - `name`: The app's name.
+    /// - `identifier`: `CFBundleIdentifier`.
+    /// - `version`: The version, before `bundleVersion`.
+    /// - Returns: The message, or null when nothing is wrong; allocation errors.
+    pub fn bundleProblem(allocator: std.mem.Allocator, name: []const u8, identifier: []const u8, version: []const u8) !?[]u8 {
+        if (!Self.isValidName(name)) {
+            return try allocator.print("app name \"{s}\" must be non-empty, not . or .., with no / \\ \" ` $ % or line break", .{name});
+        }
+        if (!Self.isValidIdentifier(identifier)) {
+            return try allocator.print("{s}: identifier \"{s}\" must be reverse DNS of letters, digits, '.' and '-' (com.example.app)", .{ name, identifier });
+        }
+        if (Self.bundleVersion(version) == null) {
+            return try allocator.print("{s}: version \"{s}\" must be one to three numbers (1.2.3), optionally with a -pre-release or +build suffix", .{ name, version });
+        }
+        return null;
+    }
+
+    /// Describes what is wrong with a file's name in a bundle: one that would leave it.
+    ///
+    /// - `allocator`: Owns the message.
+    /// - `name`: The app's name.
+    /// - `file_name`: The file's path in the bundle.
+    /// - Returns: The message, or null when nothing is wrong; allocation errors.
+    pub fn bundleFileProblem(allocator: std.mem.Allocator, name: []const u8, file_name: []const u8) !?[]u8 {
+        if (mod.core.File.isContainedPath(file_name)) return null;
+        return try allocator.print("{s}: bundle file name \"{s}\" must be a relative path with no . or .. part", .{ name, file_name });
+    }
+
+    /// Returns `version` without a pre-release or build suffix, when one to three numbers remain.
+    ///
+    /// - `version`: The version (`1.2.0-rc1+42`).
+    /// - Returns: The numbers (`1.2.0`), a slice of `version`, or null when they are not one to three numbers.
+    pub fn bundleVersion(version: []const u8) ?[]const u8 {
+        const numbers = version[0 .. std.mem.findAny(u8, version, "-+") orelse version.len];
+        var parts = std.mem.splitScalar(u8, numbers, '.');
+        var count: usize = 0;
+        while (parts.next()) |part| : (count += 1) {
+            if (part.len == 0 or count == Self.max_version_numbers) return null;
+            for (part) |c| if (!std.ascii.isDigit(c)) return null;
+        }
+        return numbers;
+    }
+
+    /// Returns the minimum OS a target states, as a bundle's `Info.plist` records it.
+    /// Never the resolved version, which for a native build is the host's own.
+    ///
+    /// - `allocator`: Owns the text.
+    /// - `query`: The target as asked for (`-Dtarget=aarch64-tvos.26.0`, `-Dmacos-min`).
+    /// - Returns: `major.minor`, with `.patch` when it is not 0, or null when the target states none; allocation errors.
+    pub fn osVersionMin(allocator: std.mem.Allocator, query: std.Target.Query) !?[]const u8 {
+        const min = query.os_version_min orelse return null;
+        const version = switch (min) {
+            .semver => |semver| semver,
+            .none, .windows => return null,
+        };
+        if (version.patch == 0) return try allocator.print("{d}.{d}", .{ version.major, version.minor });
+        return try allocator.print("{d}.{d}.{d}", .{ version.major, version.minor, version.patch });
+    }
+
+    /// Returns `text` ending in a line break, or empty when `text` is.
+    ///
+    /// - `allocator`: Owns a copy when one is made.
+    /// - `text`: The text.
+    /// - Returns: The text; allocation errors.
+    pub fn lineTerminated(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
+        if (text.len == 0 or text[text.len - 1] == '\n') return text;
+        return allocator.print("{s}\n", .{text});
+    }
+
+    /// Returns `text` with XML's special characters escaped.
+    ///
+    /// - `allocator`: Owns the result.
+    /// - `text`: The text.
+    /// - Returns: The escaped text; allocation errors.
+    pub fn xmlEscaped(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
+        var escaped: std.ArrayList(u8) = .empty;
+        errdefer escaped.deinit(allocator);
+        for (text) |c| try escaped.appendSlice(allocator, switch (c) {
+            '&' => "&amp;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '"' => "&quot;",
+            else => &.{c},
+        });
+        return escaped.toOwnedSlice(allocator);
+    }
+
     /// Creates the Linux install: the executable, its desktop entry and its icon.
     ///
     /// - `b`: The build graph.
@@ -255,17 +345,9 @@ pub const App = struct {
     /// - `options`: The app.
     /// - Returns: The message, or null when nothing is wrong; allocation errors.
     fn problem(allocator: std.mem.Allocator, options: AppBundle) !?[]u8 {
-        if (!Self.isValidName(options.name)) {
-            return try allocator.print("app name \"{s}\" must be non-empty, not . or .., with no / \\ \" ` $ % or line break", .{options.name});
-        }
+        if (try Self.bundleProblem(allocator, options.name, options.identifier, options.version)) |message| return message;
         if (options.linux_name.len != 0 and !Self.isValidName(options.linux_name)) {
             return try allocator.print("{s}: linux_name \"{s}\" must not be . or .., with no / \\ \" ` $ % or line break", .{ options.name, options.linux_name });
-        }
-        if (!Self.isValidIdentifier(options.identifier)) {
-            return try allocator.print("{s}: identifier \"{s}\" must be reverse DNS of letters, digits, '.' and '-' (com.example.app)", .{ options.name, options.identifier });
-        }
-        if (Self.bundleVersion(options.version) == null) {
-            return try allocator.print("{s}: version \"{s}\" must be one to three numbers (1.2.3), optionally with a -pre-release or +build suffix", .{ options.name, options.version });
         }
         for ([_][]const u8{ options.comment, options.categories, options.mime_types }) |value| {
             if (std.mem.findAny(u8, value, "\r\n") != null) return try allocator.print("{s}: a desktop entry value holds a line break", .{options.name});
@@ -277,40 +359,18 @@ pub const App = struct {
             return try allocator.print("{s}: linux_subdir \"{s}\" must be a relative path with no . or .. part", .{ options.name, options.linux_subdir });
         }
         for ([_][]const AppFile{ options.frameworks, options.resources }) |files| for (files) |file| {
-            if (!mod.core.File.isContainedPath(file.name)) return try allocator.print("{s}: bundle file name \"{s}\" must be a relative path with no . or .. part", .{ options.name, file.name });
+            if (try Self.bundleFileProblem(allocator, options.name, file.name)) |message| return message;
         };
         return null;
     }
 
-    /// Returns `version` without a pre-release or build suffix, when one to three numbers remain.
-    ///
-    /// - `version`: The version (`1.2.0-rc1+42`).
-    /// - Returns: The numbers (`1.2.0`), a slice of `version`, or null when they are not one to three numbers.
-    fn bundleVersion(version: []const u8) ?[]const u8 {
-        const numbers = version[0 .. std.mem.findAny(u8, version, "-+") orelse version.len];
-        var parts = std.mem.splitScalar(u8, numbers, '.');
-        var count: usize = 0;
-        while (parts.next()) |part| : (count += 1) {
-            if (part.len == 0 or count == Self.max_version_numbers) return null;
-            for (part) |c| if (!std.ascii.isDigit(c)) return null;
-        }
-        return numbers;
-    }
-
     /// Returns `LSMinimumSystemVersion` for a target: its explicit macOS floor, else `default_macos_min`.
-    /// Never the resolved version, which for a native build is the host's own.
     ///
     /// - `allocator`: Allocates the text when it is not the default.
     /// - `query`: The target as asked for (`-Dtarget`, `-Dmacos-min`).
     /// - Returns: `major.minor`, with `.patch` when it is not 0; allocation errors.
     fn macosMin(allocator: std.mem.Allocator, query: std.Target.Query) ![]const u8 {
-        const min = query.os_version_min orelse return Self.default_macos_min;
-        const version = switch (min) {
-            .semver => |semver| semver,
-            .none, .windows => return Self.default_macos_min,
-        };
-        if (version.patch == 0) return allocator.print("{d}.{d}", .{ version.major, version.minor });
-        return allocator.print("{d}.{d}.{d}", .{ version.major, version.minor, version.patch });
+        return try Self.osVersionMin(allocator, query) orelse Self.default_macos_min;
     }
 
     /// Returns the bundle's `Info.plist`.
@@ -359,16 +419,6 @@ pub const App = struct {
         });
     }
 
-    /// Returns `text` ending in a line break, or empty when `text` is.
-    ///
-    /// - `allocator`: Owns a copy when one is made.
-    /// - `text`: The text.
-    /// - Returns: The text; allocation errors.
-    fn lineTerminated(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
-        if (text.len == 0 or text[text.len - 1] == '\n') return text;
-        return allocator.print("{s}\n", .{text});
-    }
-
     /// Returns the Linux desktop entry.
     ///
     /// - `allocator`: Owns the text.
@@ -392,24 +442,6 @@ pub const App = struct {
         try text.print(allocator, "StartupWMClass={s}\nTerminal=false\nCategories={s}\n", .{ file_name, options.categories });
         if (options.mime_types.len != 0) try text.print(allocator, "MimeType={s}\n", .{options.mime_types});
         return text.toOwnedSlice(allocator);
-    }
-
-    /// Returns `text` with XML's special characters escaped.
-    ///
-    /// - `allocator`: Owns the result.
-    /// - `text`: The text.
-    /// - Returns: The escaped text; allocation errors.
-    fn xmlEscaped(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
-        var escaped: std.ArrayList(u8) = .empty;
-        errdefer escaped.deinit(allocator);
-        for (text) |c| try escaped.appendSlice(allocator, switch (c) {
-            '&' => "&amp;",
-            '<' => "&lt;",
-            '>' => "&gt;",
-            '"' => "&quot;",
-            else => &.{c},
-        });
-        return escaped.toOwnedSlice(allocator);
     }
 };
 
@@ -529,6 +561,27 @@ test "macosMin takes the explicit floor, never the resolved version" {
     const patch = try App.macosMin(allocator, .{ .os_tag = .macos, .os_version_min = .{ .semver = .{ .major = 26, .minor = 1, .patch = 2 } } });
     defer allocator.free(patch);
     try std.testing.expectEqualStrings("26.1.2", patch);
+}
+
+test "osVersionMin takes the target's stated minimum, or none" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    try std.testing.expectEqualStrings("26.0", (try App.osVersionMin(allocator, .{ .os_tag = .tvos, .os_version_min = .{ .semver = .{ .major = 26, .minor = 0, .patch = 0 } } })).?);
+    try std.testing.expectEqualStrings("18.4.1", (try App.osVersionMin(allocator, .{ .os_tag = .ios, .os_version_min = .{ .semver = .{ .major = 18, .minor = 4, .patch = 1 } } })).?);
+    try std.testing.expectEqual(null, try App.osVersionMin(allocator, .{}));
+}
+
+test "bundleProblem and bundleFileProblem check what any bundle is named" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    try std.testing.expectEqual(null, try App.bundleProblem(allocator, "Hello", "com.example.hello", "1.2.0-rc1"));
+    try std.testing.expect(std.mem.find(u8, (try App.bundleProblem(allocator, "a/b", "com.example.hello", "1.2.0")).?, "app name") != null);
+    try std.testing.expect(std.mem.find(u8, (try App.bundleProblem(allocator, "Hello", "com example", "1.2.0")).?, "identifier") != null);
+    try std.testing.expect(std.mem.find(u8, (try App.bundleProblem(allocator, "Hello", "com.example.hello", "one")).?, "version") != null);
+    try std.testing.expectEqual(null, try App.bundleFileProblem(allocator, "Hello", "en.lproj/Main.strings"));
+    try std.testing.expect(std.mem.find(u8, (try App.bundleFileProblem(allocator, "Hello", "../escape")).?, "bundle file name") != null);
 }
 
 test "plistText fills the keys and escapes XML" {
