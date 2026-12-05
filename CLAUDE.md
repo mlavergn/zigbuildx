@@ -547,7 +547,13 @@ additions to ZIGSTYLE:
   signing is the packager's. Both version keys are `version` without a
   `-`/`+` suffix; `LSMinimumSystemVersion` is the target
   query's `os_version_min` (`-Dmacos-min`), else 13.0, never the resolved
-  version, which is the host's on a native build. A bad name or `linux_name`
+  version, which is the host's on a native build. Every `Info.plist` holds
+  `App.document_types` (any file or folder, a viewer of `Alternate` rank),
+  so `plist_extra` must not repeat `CFBundleDocumentTypes`. `plistText`'s
+  template holds only the fixed keys and one `{s}` before `</dict>`: an
+  optional or added key is built into that tail (icon, document types, then
+  `plist_extra`, each indented and ending in a line break), never given a
+  `{s}` of its own. A bad name or `linux_name`
   (empty, `.`, `..`, or holding `/ \ " ` $ %` or a line break: `App.isValidName`,
   public for `PackageInfo`, as is `isValidIdentifier`), identifier, version, a line
   break in a desktop value, `mime_types` without `opens`, or a bundle file
@@ -773,7 +779,10 @@ additions to ZIGSTYLE:
 - **rpm 6 refuses unsigned packages** (`%_pkgverify_level` is `all`):
   `rpm -i` fails with "no signature" unless given `--nosignature`, while
   `dnf install ./x.rpm` warns and installs. Signing stays a packager's.
-- **Compatibility:** 7.5.0 adds `Install`, `InstallOptions`, `InstallType`,
+- **Compatibility:** 7.6.0 writes `App.document_types` into every
+  `Info.plist`, so a consumer's `plist_extra` must drop its own
+  `CFBundleDocumentTypes`; `CFBundleIconFile` moves to the dictionary's end,
+  which changes no reader. Nothing else changes. 7.5.0 adds `Install`, `InstallOptions`, `InstallType`,
   `PackageProduct`, `package.zon`'s `products`, the public
   `Package.loadInfo`, and the `src/install/` folder. `product_name` now also
   refuses `:` and control characters; nothing else changes for a consumer

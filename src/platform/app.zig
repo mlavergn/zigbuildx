@@ -62,7 +62,8 @@ pub const AppBundle = struct {
     frameworks: []const AppFile = &.{},
     /// Files for `Contents/Resources`.
     resources: []const AppFile = &.{},
-    /// Raw `<key>…</key>` lines added at the end of `Info.plist`'s dictionary.
+    /// Raw `<key>…</key>` lines added at the end of `Info.plist`'s dictionary;
+    /// never `CFBundleDocumentTypes`, which every bundle has (`App.document_types`).
     plist_extra: []const u8 = "",
     /// The desktop entry's `Comment`; empty for none.
     comment: []const u8 = "",
@@ -106,6 +107,27 @@ pub const App = struct {
     pub const max_version_numbers = 3;
     /// The rpath `frameworks` adds, where the bundle keeps them.
     pub const frameworks_rpath = "@executable_path/../Frameworks";
+    /// `Info.plist`'s `CFBundleDocumentTypes`, in every bundle: any file or
+    /// folder, as a viewer of `Alternate` rank, so the app is offered in Open
+    /// With but is never a default. Without it macOS holds a launch's
+    /// open-document event (`open -a <app> <path>`) about five seconds before
+    /// the app's window comes forward. Indented, and ends in a line break.
+    pub const document_types =
+        \\    <key>CFBundleDocumentTypes</key>
+        \\    <array>
+        \\        <dict>
+        \\            <key>CFBundleTypeName</key><string>Files and Folders</string>
+        \\            <key>CFBundleTypeRole</key><string>Viewer</string>
+        \\            <key>LSHandlerRank</key><string>Alternate</string>
+        \\            <key>LSItemContentTypes</key>
+        \\            <array>
+        \\                <string>public.item</string>
+        \\                <string>public.folder</string>
+        \\            </array>
+        \\        </dict>
+        \\    </array>
+        \\
+    ;
     /// Characters an app name may not hold: path separators, line breaks, and
     /// what a desktop entry's quoted `Exec` argument would have to escape.
     const name_forbidden = "/\\\r\n\"`$%";
@@ -386,6 +408,8 @@ pub const App = struct {
         const scratch = arena.allocator();
         const name = try Self.xmlEscaped(scratch, options.name);
         const icon = if (options.icns == null) "" else try scratch.print("    <key>CFBundleIconFile</key><string>{s}</string>\n", .{name});
+        // Every optional or added key joins this one tail, never a `{s}` of its own in the template; `plist_extra` stays last.
+        const tail = try scratch.print("{s}{s}{s}", .{ icon, Self.document_types, try Self.lineTerminated(scratch, options.plist_extra) });
         const escaped_version = try Self.xmlEscaped(scratch, version);
         return allocator.print(
             \\<?xml version="1.0" encoding="UTF-8"?>
@@ -396,14 +420,15 @@ pub const App = struct {
             \\    <key>CFBundleDisplayName</key><string>{s}</string>
             \\    <key>CFBundleExecutable</key><string>{s}</string>
             \\    <key>CFBundleIdentifier</key><string>{s}</string>
-            \\{s}    <key>CFBundlePackageType</key><string>APPL</string>
+            \\    <key>CFBundlePackageType</key><string>APPL</string>
             \\    <key>CFBundleShortVersionString</key><string>{s}</string>
             \\    <key>CFBundleVersion</key><string>{s}</string>
             \\    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
             \\    <key>LSMinimumSystemVersion</key><string>{s}</string>
             \\    <key>NSHighResolutionCapable</key><true/>
             \\    <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
-            \\{s}</dict>
+            \\{s}
+            \\</dict>
             \\</plist>
             \\
         , .{
@@ -411,11 +436,10 @@ pub const App = struct {
             name,
             name,
             try Self.xmlEscaped(scratch, options.identifier),
-            icon,
             escaped_version,
             escaped_version,
             macos_min,
-            try Self.lineTerminated(scratch, options.plist_extra),
+            tail,
         });
     }
 
@@ -595,9 +619,12 @@ test "plistText fills the keys and escapes XML" {
     try std.testing.expect(std.mem.find(u8, plain, "<key>CFBundleShortVersionString</key><string>1.2.0</string>") != null);
     try std.testing.expect(std.mem.find(u8, plain, "<key>CFBundleVersion</key><string>1.2.0</string>") != null);
     try std.testing.expect(std.mem.find(u8, plain, "<key>LSMinimumSystemVersion</key><string>14.0</string>") != null);
+    // Any file or folder, never as the default handler.
+    try std.testing.expect(std.mem.find(u8, plain, App.document_types) != null);
+    try std.testing.expect(std.mem.find(u8, plain, "<key>LSHandlerRank</key><string>Alternate</string>") != null);
     // No icon, no icon key.
     try std.testing.expectEqual(null, std.mem.find(u8, plain, "CFBundleIconFile"));
-    try std.testing.expect(std.mem.endsWith(u8, plain, "<true/>\n</dict>\n</plist>\n"));
+    try std.testing.expect(std.mem.endsWith(u8, plain, "<true/>\n" ++ App.document_types ++ "</dict>\n</plist>\n"));
 }
 
 test "plistText names the icon and appends plist_extra inside the dictionary" {
@@ -608,7 +635,7 @@ test "plistText names the icon and appends plist_extra inside the dictionary" {
     bundle.plist_extra = "    <key>LSUIElement</key><true/>";
     const text = try App.plistText(allocator, bundle, "1.2.0", "13.0");
     defer allocator.free(text);
-    try std.testing.expect(std.mem.find(u8, text, "    <key>CFBundleIconFile</key><string>Hello</string>\n    <key>CFBundlePackageType</key>") != null);
+    try std.testing.expect(std.mem.find(u8, text, "<true/>\n    <key>CFBundleIconFile</key><string>Hello</string>\n" ++ App.document_types) != null);
     try std.testing.expect(std.mem.endsWith(u8, text, "    <key>LSUIElement</key><true/>\n</dict>\n</plist>\n"));
 }
 

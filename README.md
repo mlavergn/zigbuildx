@@ -199,7 +199,9 @@ if (xcf) |dir| b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir
 ### Apps
 
 `App` installs a GUI executable: on macOS `Hello.app` at the top of the
-prefix (`LSMinimumSystemVersion` is the `-Dmacos-min` floor, else 13.0), on
+prefix (`LSMinimumSystemVersion` is the `-Dmacos-min` floor, else 13.0;
+`CFBundleDocumentTypes` offers it in Open With for any file or folder, never
+as the default), on
 Linux `bin/Hello` with `share/applications/Hello.desktop` and the icon,
 elsewhere the executable alone.
 
@@ -209,6 +211,9 @@ elsewhere the executable alone.
 - `.opens` says what a Linux launcher may hand the app (`.file` writes
   `Exec=Hello %f`), and `.mime_types` the types a file manager offers it
   for (`"text/plain;inode/directory;"`), which needs `.opens`.
+- `.plist_extra` adds raw `<key>…</key>` lines at the end of `Info.plist`'s
+  dictionary; it must not repeat `CFBundleDocumentTypes`, which every
+  bundle already has.
 - A bad name, identifier or version fails the build when the app is
   built, and installs nothing.
 
