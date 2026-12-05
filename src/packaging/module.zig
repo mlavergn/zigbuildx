@@ -12,6 +12,8 @@ pub const PackageFile = @import("package.zig").PackageFile;
 pub const PackageLibrary = @import("package.zig").PackageLibrary;
 /// What a package says about itself: a project's `package.zon`.
 pub const PackageInfo = @import("package_info.zig").PackageInfo;
+/// One thing a project installs for one user, from `package.zon`'s `.products`.
+pub const PackageProduct = @import("package_product.zig").PackageProduct;
 /// The host tool's `package` command.
 pub const PackageRun = @import("package_run.zig").PackageRun;
 /// What a package installs, sorted, with every directory.
@@ -43,6 +45,8 @@ pub const IpaRun = @import("ipa_run.zig").IpaRun;
 pub const core = @import("../module.zig").core;
 /// Dependencies and the host tool: `Manifest`, `ToolArtifact`, ….
 pub const deps = @import("../module.zig").deps;
+/// Where products install for one user: `InstallType`, for `PackageProduct`.
+pub const install = @import("../module.zig").install;
 /// Target platforms and the app: `App`, `AppBundle`, ….
 pub const platform = @import("../module.zig").platform;
 

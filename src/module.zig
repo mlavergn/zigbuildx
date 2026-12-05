@@ -16,6 +16,8 @@ pub const platform = @import("platform/module.zig");
 pub const docs = @import("docs/module.zig");
 /// Installable packages of what the build makes: `Package`, `Deb`, `Rpm`, `Dmg`.
 pub const packaging = @import("packaging/module.zig");
+/// Where a product installs for one user, per OS and install type: `Install`, `InstallLayout`, `InstallPath`.
+pub const install = @import("install/module.zig");
 /// Fixtures for the tests: `TestTree`, `ZipBuilder`.
 pub const testing = @import("testing/module.zig");
 /// The host tool's command dispatch.

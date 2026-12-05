@@ -1,0 +1,28 @@
+// Where each install type goes for one user, per OS (`InstallLayout`).
+//
+// `{name}` is the product's name and `{product}` the package's product_name,
+// both filled in at build time. `~`, `%LOCALAPPDATA%` and `%USERPROFILE%` are
+// left for `InstallPath.resolve`, where the program runs. Any other OS has no
+// directory, and `Install.resolve` says so.
+.{
+    .application = .{
+        .macos = "~/Applications",
+        .windows = "%LOCALAPPDATA%\\Programs\\{name}",
+        .linux = "~/.local/bin",
+    },
+    .binary = .{
+        .macos = "~/.local/bin",
+        .windows = "%USERPROFILE%\\.local\\bin",
+        .linux = "~/.local/bin",
+    },
+    .login = .{
+        .macos = "~/Library/Application Support/{product}",
+        .windows = "%LOCALAPPDATA%\\{product}",
+        .linux = "~/.local/share/{product}",
+    },
+    .daemon = .{
+        .macos = "~/Library/Application Support/{product}",
+        .windows = "%LOCALAPPDATA%\\{product}",
+        .linux = "~/.local/share/{product}",
+    },
+}

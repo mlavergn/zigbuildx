@@ -40,6 +40,14 @@ pub const PackageFile = mod.packaging.PackageFile;
 pub const PackageLibrary = mod.packaging.PackageLibrary;
 /// What a project's `package.zon` says, as `Package.readInfo` hands it to `build()`.
 pub const PackageInfo = mod.packaging.PackageInfo;
+/// One thing a project installs for one user, from `package.zon`'s `.products`; named, for a list built outside the literal.
+pub const PackageProduct = mod.packaging.PackageProduct;
+/// What a product is (an application, a binary, a login program, a daemon), which decides where it installs; see `src/install/install_type.zig`.
+pub const InstallType = mod.install.InstallType;
+/// Where a product installs for one user on the target's OS, from `package.zon` and zigbuildx's `install_layout.zon`; see `src/install/install.zig`.
+pub const Install = mod.install.Install;
+/// What `Install.resolve` looks up; named, for a value built outside the literal.
+pub const InstallOptions = mod.install.InstallOptions;
 /// Builds an iOS or tvOS app and, signed for a device through zigcodesign, its `.ipa`.
 pub const Ipa = mod.packaging.Ipa;
 /// What `Ipa.add` builds.

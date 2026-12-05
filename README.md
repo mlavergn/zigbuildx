@@ -29,6 +29,7 @@ It covers three jobs:
 | `Swift` | Builds a Swift dylib that a Zig package links against |
 | `App` | Installs a GUI executable as its platform expects: a macOS `.app` bundle, or a Linux desktop entry and icon |
 | `Package` | Builds installable packages from `package.zon` and the build's artifacts: a `.deb` and an `.rpm` for Linux, a `.dmg` for macOS |
+| `Install` | Says where each of a project's products installs for one user on the target's OS (an application, a binary, a login program, a daemon), from `package.zon`, and hands the program the code that finishes the path where it runs |
 | `Ipa` | Builds an iOS or tvOS app as Xcode would lay it out, signs it through zigcodesign, and packs its `.ipa` |
 | `Android` | Builds Android native libraries against the NDK |
 | `Docs` | Includes private declarations in Zig's generated documentation, and serves the site locally |
@@ -252,6 +253,7 @@ one. Every field is optional:
     .homepage = "https://example.com",
     .product_name = "Hello", // Xcode's PRODUCT_NAME: the .app, the desktop entry's Name
     .product_bundle_identifier = "com.example.hello", // Xcode's PRODUCT_BUNDLE_IDENTIFIER
+    .products = .{.{ .name = "hello-agent", .type = .daemon }}, // what installs where: see Install locations
     .deb_depends = .{"libc6 (>= 2.31)"},
     .rpm_requires = .{"glibc >= 2.31"},
 }
@@ -273,6 +275,64 @@ A pre-release version sorts before its release (`1.2.0-rc.1` is written
 package format fails only `zig build package`. rpm 6 refuses an unsigned
 package by default: install it with `dnf install ./hello-1.2.0-1.x86_64.rpm`
 (which warns) or `rpm -i --nosignature`, or sign it first.
+
+### Install locations
+
+A project that installs itself, or a program it starts at login or boot,
+lists its products in `package.zon`, each with an install type:
+
+```zig
+.{
+    .product_name = "Acme", // the folder login programs and daemons share
+    .products = .{
+        .{ .name = "Acme", .type = .application }, // something people open
+        .{ .name = "acmectl", .type = .binary }, // a command on PATH
+        .{ .name = "acme-updater", .type = .login }, // started when the user logs in
+        .{ .name = "acmed", .type = .daemon }, // started at boot, as the user
+    },
+}
+```
+
+Each type installs for one user, where its OS expects it (zigbuildx's
+`src/install/install_layout.zon`); `{product}` is `product_name`, else the
+package name:
+
+| Type | macOS | Windows | Linux |
+|---|---|---|---|
+| `.application` | `~/Applications` | `%LOCALAPPDATA%\Programs\<name>` | `~/.local/bin` |
+| `.binary` | `~/.local/bin` | `%USERPROFILE%\.local\bin` | `~/.local/bin` |
+| `.login` | `~/Library/Application Support/<product>` | `%LOCALAPPDATA%\<product>` | `~/.local/share/<product>` |
+| `.daemon` | `~/Library/Application Support/<product>` | `%LOCALAPPDATA%\<product>` | `~/.local/share/<product>` |
+
+Any other OS has no directory. A product's name, like `product_name`, must
+not be `.` or `..` or hold `/ \ " ` $ % :` or a control character, and no two
+may differ only in case, since macOS and Windows ignore it.
+
+`Install.resolve` gives `build()` a product's directory for the target's OS,
+and a module for the program, which fills in `~`, `%LOCALAPPDATA%` and
+`%USERPROFILE%` on the machine it runs on. Fail the program's build, not
+every build, when there is no directory:
+
+```zig
+const found = zigbuildx.Install.resolve(b, .{ .name = "acmed", .target = target });
+const options = b.addOptions();
+options.addOption([]const u8, "install_dir", found.directory orelse "");
+exe.root_module.addOptions("install", options);
+if (found.problem) |message| exe.step.dependOn(&b.addFail(message).step);
+exe.root_module.addImport(zigbuildx.Install.module_name, found.module); // "install_path"
+```
+
+```zig
+const InstallPath = @import("install_path").InstallPath;
+const dir = try InstallPath.resolve(allocator, builtin.os.tag, environ_map, @import("install").install_dir) orelse return error.NoHome;
+```
+
+`directory` is null, with `problem` saying why, when `package.zon` has a
+problem, lists no product by that name, or the target is not macOS, Windows
+or Linux. Nothing is copied or registered:
+the program installs itself, and registers a login program or daemon with
+launchd, Task Scheduler or systemd, as its own commands decide. A daemon's
+files are the user's, so the program it runs as that user can replace them.
 
 ### iOS and tvOS apps (`.ipa`)
 

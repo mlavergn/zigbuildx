@@ -134,7 +134,8 @@ zig fetch --save=zigbuildx ../zigbuildx   # from the scratch package
 build.zig              the public surface: re-exports Deps, Git, Xcode, Swift,
                        App, AppBundle, AppFile, AppOpens, Android, AndroidAbi,
                        Package, PackageOptions, PackageFile, PackageLibrary,
-                       PackageInfo, Ipa, IpaOptions, IpaSigning, IpaOutput
+                       PackageInfo, PackageProduct, Install, InstallOptions,
+                       InstallType, Ipa, IpaOptions, IpaSigning, IpaOutput
                        and Docs;
                        installs the host tool
 src/module.zig         the barrel the tests compile: each folder as a namespace
@@ -167,6 +168,7 @@ src/platform/          target platforms' SDKs and toolchains, and the app
 src/packaging/         installable packages of what the build makes
   package.zig          Package: `zig build package`, the formats for the target, the /usr layout
   package_info.zig     PackageInfo: `package.zon`, its defaults and checks
+  package_product.zig  PackageProduct: one `.products` entry, a name and an InstallType
   package_run.zig      PackageRun: the host tool's `package` command
   payload.zig          Payload: the files and their directories, sorted; gzip
   payload_file.zig     PayloadFile: one file or directory a package installs
@@ -178,6 +180,15 @@ src/packaging/         installable packages of what the build makes
   ipa_platform.zig     IpaPlatform: iphoneos/…/appletvsimulator and their names
   ipa_run.zig          IpaRun: the host tool's `ipa` command, by Apple's tools
                        and zigcodesign
+src/install/           where a product installs for one user
+  install.zig          Install: `Install.resolve`, a product's directory for the target
+                       (InstallOptions beside it)
+  install_type.zig     InstallType: application, binary, login, daemon
+  install_layout.zig   InstallLayout: `install_layout.zon` read at comptime, tokens filled
+                       (InstallPlaces beside it)
+  install_layout.zon   the directories, per type and OS
+  install_path.zig     InstallPath: std only, embedded into consumers' programs; fills in
+                       `~`, `%LOCALAPPDATA%`, `%USERPROFILE%` where they run
 src/docs/
   docs.zig             Docs: autodoc with private declarations, and `addServe`
   docs_server.zig      DocsServer: the host tool's `docs-serve`, a loopback static server
@@ -203,7 +214,7 @@ folder's barrel re-exports its own types, so code reads `mod.Sync` beside
 `sync.zig`; under an `// Other folders` comment it re-exports, through
 `../module.zig`, the namespaces of the other folders its files use, so code
 reads `mod.core.Git` from `deps/`. `src/module.zig` holds the namespaces
-(`core`, `deps`, `platform`, `packaging`, `docs`, `testing`), so each type is documented
+(`core`, `deps`, `platform`, `packaging`, `install`, `docs`, `testing`), so each type is documented
 once, in its own folder's barrel. `tool.zig` stays in `src/`: it is the host
 tool's root, and Zig refuses an import above a module root's directory. A new
 folder gets a barrel, an entry here, and a namespace in `src/module.zig`; a
@@ -612,6 +623,32 @@ additions to ZIGSTYLE:
   packs to the same bytes. The `.dmg`: `ditto` the
   bundle and link `/Applications` in `<out>.stage`, `hdiutil create
   -format UDZO`, remove the stage.
+- **`Install` (`Install.resolve`):** configure-time only; it declares no
+  step and runs no host tool. It reads `package.zon` through
+  `Package.loadInfo` (public for it, so the file is declared the same way),
+  finds the product in `.products`, and fills `{name}` and `{product}`
+  (`PackageInfo.productFolder`: `product_name`, else the package name) into
+  `InstallLayout.default`, `install_layout.zon` imported at comptime with
+  `InstallLayout` as its result type, in one pass over the template, so a
+  name holding a token is written as it is. Its OS columns are `macos`,
+  `windows` and `linux`; any other OS gets a `problem`, never a guessed
+  directory. Linux's login programs and daemons go in
+  `~/.local/share/<product>` (XDG's data directory; a bare
+  `~/.local/<product>` would merge with `bin` or `share` when so named). `~`, `%LOCALAPPDATA%` and
+  `%USERPROFILE%` are left in: the directory is the target's, but the user is
+  the running machine's. `module` is `install_path.zig`, `@embedFile`d into
+  a `WriteFile` so a consumer needs no path into zigbuildx's package; that
+  file must import only std and log nothing. Its `resolve` takes the OS as a
+  parameter (Windows' home is `USERPROFILE`), so its tests run on every host,
+  and answers null when the environment names no home. A problem is
+  `problem`, never a failing step, since `directory` is a configure-time
+  value the consumer feeds its own options. `PackageInfo.problem` refuses, in a
+  products name and `product_name` alike (`productNameProblem`, one message),
+  what `App.isValidName` refuses, a `:` (an NTFS stream on Windows) and a
+  control character (a NUL cuts a path short); and a name listed twice,
+  ignoring case as macOS and Windows file systems do. An unknown `.type`
+  fails the parse. Each `resolve` call reads `package.zon` again and makes its
+  own `install_path` module; hand a program one call's module.
 - **`Ipa` (`Ipa.add`):** one host tool run (`IpaRun`): `zigbuildx ipa
   <out> --name= --identifier= --version= --build= --platform=<sdk> --min=
   --exe=<file arg> [--file=<name>=<file arg>]… [--plist-extra=<file arg>]
@@ -736,7 +773,12 @@ additions to ZIGSTYLE:
 - **rpm 6 refuses unsigned packages** (`%_pkgverify_level` is `all`):
   `rpm -i` fails with "no signature" unless given `--nosignature`, while
   `dnf install ./x.rpm` warns and installs. Signing stays a packager's.
-- **Compatibility:** 7.4.0 adds `Ipa`, `IpaOptions`, `IpaSigning`,
+- **Compatibility:** 7.5.0 adds `Install`, `InstallOptions`, `InstallType`,
+  `PackageProduct`, `package.zon`'s `products`, the public
+  `Package.loadInfo`, and the `src/install/` folder. `product_name` now also
+  refuses `:` and control characters; nothing else changes for a consumer
+  that sets no `products` and does not call `Install.resolve`.
+  7.4.0 adds `Ipa`, `IpaOptions`, `IpaSigning`,
   `IpaOutput`, the host tool's `ipa` command and the public
   `App.bundleVersion`, `bundleProblem`, `bundleFileProblem`,
   `osVersionMin`, `xmlEscaped` and `lineTerminated`; nothing changes for a

@@ -12,6 +12,7 @@ const mod = @import("module.zig");
 ///     .homepage = "https://example.com",
 ///     .product_name = "Hello",
 ///     .product_bundle_identifier = "com.example.hello",
+///     .products = .{ .{ .name = "Hello", .type = .application }, .{ .name = "hello-agent", .type = .daemon } },
 ///     .deb_depends = .{"libc6 (>= 2.31)"},
 ///     .rpm_requires = .{"glibc >= 2.31"},
 /// }
@@ -59,6 +60,9 @@ pub const PackageInfo = struct {
     /// `PRODUCT_BUNDLE_IDENTIFIER`, for the `AppBundle`'s `identifier` likewise.
     /// Empty for none.
     product_bundle_identifier: []const u8 = "",
+    /// What the project installs for one user, each with its install type,
+    /// for `Install.resolve`. Empty for none.
+    products: []const mod.PackageProduct = &.{},
     /// `.deb` dependencies, each as `Depends` spells one (`libc6 (>= 2.31)`).
     deb_depends: []const []const u8 = &.{},
     /// `.rpm` requirements, each a name with an optional comparison (`glibc >= 2.31`).
@@ -123,11 +127,18 @@ pub const PackageInfo = struct {
         for ([_]struct { []const u8, []const u8 }{ .{ "maintainer", self.maintainer }, .{ "license", self.license } }) |field| {
             if (std.mem.trim(u8, field[1], " \t").len == 0) return try allocator.print("{s}: {s} is empty", .{ file_name, field[0] });
         }
-        if (self.product_name.len != 0 and !mod.platform.App.isValidName(self.product_name)) {
-            return try allocator.print("{s}: product_name \"{s}\" must not be . or .., with no / \\ \" ` $ % or line break", .{ file_name, self.product_name });
+        if (self.product_name.len != 0) {
+            if (try Self.productNameProblem(allocator, "product_name", self.product_name)) |message| return message;
         }
         if (self.product_bundle_identifier.len != 0 and !mod.platform.App.isValidIdentifier(self.product_bundle_identifier)) {
             return try allocator.print("{s}: product_bundle_identifier \"{s}\" must be reverse DNS of letters, digits, '.' and '-' (com.example.app)", .{ file_name, self.product_bundle_identifier });
+        }
+        for (self.products, 0..) |entry, index| {
+            if (try Self.productNameProblem(allocator, "products entry", entry.name)) |message| return message;
+            for (self.products[index + 1 ..]) |other| {
+                // macOS and Windows ignore case, so `Acme` and `acme` would be one file there.
+                if (std.ascii.eqlIgnoreCase(entry.name, other.name)) return try allocator.print("{s}: products names \"{s}\" twice, ignoring case as macOS and Windows do", .{ file_name, entry.name });
+            }
         }
         for (self.deb_depends) |depend| {
             if (std.mem.trim(u8, depend, " \t").len == 0 or std.mem.findScalar(u8, depend, ',') != null or Self.hasControl(depend, "")) {
@@ -141,6 +152,26 @@ pub const PackageInfo = struct {
             };
         }
         return null;
+    }
+
+    /// Finds a product by name.
+    ///
+    /// - `self`: The fields.
+    /// - `name`: The product's name.
+    /// - Returns: The product, or null when `products` lists none by that name.
+    pub fn product(self: *const Self, name: []const u8) ?mod.PackageProduct {
+        for (self.products) |entry| {
+            if (std.mem.eql(u8, entry.name, name)) return entry;
+        }
+        return null;
+    }
+
+    /// Returns the name of the folder login programs and daemons install in: `product_name`, else the package's name.
+    ///
+    /// - `self`: The completed fields, from `withDefaults`.
+    /// - Returns: The folder's name.
+    pub fn productFolder(self: *const Self) []const u8 {
+        return if (self.product_name.len != 0) self.product_name else self.name;
     }
 
     /// Spells a version as both `.deb` and `.rpm` sort it: each `-` as `~` (`1.2.0-rc.1` as `1.2.0~rc.1`).
@@ -183,6 +214,18 @@ pub const PackageInfo = struct {
     /// - Returns: `true` when it starts with a digit and holds only letters, digits, `.`, `+` and `-`.
     fn isValidVersion(version: []const u8) bool {
         return version.len != 0 and std.ascii.isDigit(version[0]) and Self.isMadeOf(version, ".+-");
+    }
+
+    /// Describes what is wrong with a product's name: `product_name` or a `products` entry.
+    ///
+    /// - `allocator`: Owns the message.
+    /// - `label`: What the message calls it (`product_name`, `products entry`).
+    /// - `name`: The name.
+    /// - Returns: The message, or null when nothing is wrong; allocation errors.
+    fn productNameProblem(allocator: std.mem.Allocator, label: []const u8, name: []const u8) !?[]u8 {
+        // A `:` names an NTFS stream on Windows; a control character (a NUL) cuts a path short.
+        if (mod.platform.App.isValidName(name) and std.mem.findScalar(u8, name, ':') == null and !Self.hasControl(name, "")) return null;
+        return try allocator.print("{s}: {s} \"{s}\" must not be . or .., with no / \\ \" ` $ % : or control character", .{ file_name, label, name });
     }
 
     /// Reports whether `text` holds a control character other than those in `allowed`.
@@ -241,6 +284,10 @@ test "parse reads the fields given and refuses an unknown one" {
     try std.testing.expectError(error.ParseZon, PackageInfo.parse(allocator, ".{ .nmae = \"x\" }", &diagnostics));
     const message = try allocator.print("{f}", .{diagnostics.fmt(PackageInfo.file_name)});
     try std.testing.expect(std.mem.find(u8, message, "nmae") != null);
+    const products = try PackageInfo.parse(allocator, ".{ .products = .{ .{ .name = \"Hello\", .type = .application }, .{ .name = \"hello-agent\", .type = .daemon } } }", &diagnostics);
+    try std.testing.expectEqual(mod.install.InstallType.daemon, products.product("hello-agent").?.type);
+    try std.testing.expectEqual(null, products.product("hello"));
+    try std.testing.expectError(error.ParseZon, PackageInfo.parse(allocator, ".{ .products = .{ .{ .name = \"x\", .type = .service } } }", &diagnostics));
 }
 
 test "withDefaults fills the empty fields from build.zig.zon" {
@@ -310,6 +357,12 @@ test "problem names the first bad field" {
         .{ .{ .name = "hello", .version = "1.0.0", .rpm_requires = &.{"glibc 2"} }, "rpm_requires entry \"glibc 2\"" },
         .{ .{ .name = "hello", .version = "1.0.0", .product_name = "a/b" }, "product_name \"a/b\"" },
         .{ .{ .name = "hello", .version = "1.0.0", .product_bundle_identifier = "com example" }, "product_bundle_identifier \"com example\"" },
+        .{ .{ .name = "hello", .version = "1.0.0", .products = &.{.{ .name = "a/b", .type = .binary }} }, "products entry \"a/b\"" },
+        .{ .{ .name = "hello", .version = "1.0.0", .products = &.{ .{ .name = "hi", .type = .binary }, .{ .name = "hi", .type = .daemon } } }, "products names \"hi\" twice" },
+        .{ .{ .name = "hello", .version = "1.0.0", .products = &.{ .{ .name = "hi", .type = .binary }, .{ .name = "Hi", .type = .daemon } } }, "products names \"hi\" twice" },
+        .{ .{ .name = "hello", .version = "1.0.0", .products = &.{.{ .name = "a:b", .type = .binary }} }, "products entry \"a:b\"" },
+        .{ .{ .name = "hello", .version = "1.0.0", .products = &.{.{ .name = "a\tb", .type = .binary }} }, "products entry \"a\tb\"" },
+        .{ .{ .name = "hello", .version = "1.0.0", .product_name = "a\x00b" }, "product_name \"a\x00b\"" },
     };
     for (cases) |case| {
         const message = (try case[0].problem(allocator)).?;

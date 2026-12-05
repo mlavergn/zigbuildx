@@ -117,7 +117,7 @@ pub const Package = struct {
     /// - `b`: The build graph.
     /// - `info`: Receives the completed fields.
     /// - Returns: Why they cannot be read, or null; allocation errors.
-    fn loadInfo(b: *std.Build, info: *mod.PackageInfo) !?[]const u8 {
+    pub fn loadInfo(b: *std.Build, info: *mod.PackageInfo) !?[]const u8 {
         const io = b.graph.io;
         const manifest_path = try b.root.joinString(b.allocator, "build.zig.zon");
         const manifest_source = mod.core.File.readOptionalZ(b.allocator, io, manifest_path, .limited(mod.deps.Manifest.max_bytes)) catch |err| {
