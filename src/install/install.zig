@@ -43,16 +43,7 @@ pub const Install = struct {
         const files = b.addWriteFiles();
         // Embedded, so a consumer gets the file without naming zigbuildx's package.
         const module = b.createModule(.{ .root_source_file = files.add("install_path.zig", @embedFile("install_path.zig")) });
-        // SAFETY: loadInfo sets it whenever it returns no problem, the only case that reads it.
-        var info: mod.packaging.PackageInfo = undefined;
-        if (mod.packaging.Package.loadInfo(b, &info) catch @panic("OOM")) |message| return .{ .problem = message, .module = module };
-        const product = info.product(options.name) orelse {
-            return .{ .problem = b.fmt("{s}: no products entry is named \"{s}\"", .{ mod.packaging.PackageInfo.file_name, options.name }), .module = module };
-        };
-        const os = options.target.result.os.tag;
-        const directory = (mod.InstallLayout.default.directory(b.allocator, product.type, os, product.name, info.productFolder()) catch @panic("OOM")) orelse {
-            return .{ .problem = b.fmt("{s}: no install directory for {s}; Install covers macOS, Windows and Linux", .{ product.name, @tagName(os) }), .module = module };
-        };
-        return .{ .product = product, .directory = directory, .module = module };
+        const found = mod.InstallLookup.find(b, options);
+        return .{ .product = found.product, .directory = found.directory, .problem = found.problem, .module = module };
     }
 };

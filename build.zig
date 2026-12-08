@@ -48,6 +48,10 @@ pub const InstallType = mod.install.InstallType;
 pub const Install = mod.install.Install;
 /// What `Install.resolve` looks up; named, for a value built outside the literal.
 pub const InstallOptions = mod.install.InstallOptions;
+/// Installs a `package.zon` product for the user running the build, where `Install` says; see `src/install/user_install.zig`.
+pub const UserInstall = mod.install.UserInstall;
+/// What `UserInstall.add` installs; named, for a value built outside the literal.
+pub const UserInstallOptions = mod.install.UserInstallOptions;
 /// Builds an iOS or tvOS app and, signed for a device through zigcodesign, its `.ipa`.
 pub const Ipa = mod.packaging.Ipa;
 /// What `Ipa.add` builds.

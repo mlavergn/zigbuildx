@@ -81,6 +81,14 @@ zig fetch --save=zigbuildx ../zigbuildx   # from the scratch package
   `open -n`; `-Dmacos-min` reaches `LSMinimumSystemVersion`; a bad identifier
   fails with its message; `-Dtarget=x86_64-linux-gnu` (with and without
   `linux_subdir`) and `-Dtarget=x86_64-windows` show the other layouts.
+- **`UserInstall`:** a scratch consumer with a `package.zon` naming an
+  `.application` and a `.binary`, built with `HOME` (Windows: `USERPROFILE`)
+  pointed at a scratch folder: the files land where `Install.resolve` says,
+  stamped now rather than with the cache's time, `hicolor` touched on Linux,
+  the `.app` replaced whole on macOS (then `codesign --force --sign -` it),
+  no `.zigbuildx-new` or `.zigbuildx-old` left beside it, and a second run
+  with nothing rebuilt installs again. On Windows, which can only be
+  compiled here, a running program's replacement is left to a Windows host.
 - **`Package`:** the same scratch consumer with a program, a fake library,
   a file and the `App`, without and then with a `package.zon`:
   `-Dtarget=aarch64-linux-musl` (podman's machine is arm64, so the programs
@@ -135,7 +143,7 @@ build.zig              the public surface: re-exports Deps, Git, Xcode, Swift,
                        App, AppBundle, AppFile, AppOpens, Android, AndroidAbi,
                        Package, PackageOptions, PackageFile, PackageLibrary,
                        PackageInfo, PackageProduct, Install, InstallOptions,
-                       InstallType, Ipa, IpaOptions, IpaSigning, IpaOutput
+                       InstallType, UserInstall, UserInstallOptions, Ipa, IpaOptions, IpaSigning, IpaOutput
                        and Docs;
                        installs the host tool
 src/module.zig         the barrel the tests compile: each folder as a namespace
@@ -183,12 +191,17 @@ src/packaging/         installable packages of what the build makes
 src/install/           where a product installs for one user
   install.zig          Install: `Install.resolve`, a product's directory for the target
                        (InstallOptions beside it)
+  install_lookup.zig   InstallLookup: the product and directory alone, for `Install`
+                       and `UserInstall`
   install_type.zig     InstallType: application, binary, login, daemon
   install_layout.zig   InstallLayout: `install_layout.zon` read at comptime, tokens filled
                        (InstallPlaces beside it)
   install_layout.zon   the directories, per type and OS
   install_path.zig     InstallPath: std only, embedded into consumers' programs; fills in
                        `~`, `%LOCALAPPDATA%`, `%USERPROFILE%` where they run
+  user_install.zig     UserInstall: `UserInstall.add`, a step installing a product for
+                       the user running the build (UserInstallOptions beside it)
+  user_install_run.zig UserInstallRun: the host tool's `install-user` command
 src/docs/
   docs.zig             Docs: autodoc with private declarations, and `addServe`
   docs_server.zig      DocsServer: the host tool's `docs-serve`, a loopback static server
@@ -256,6 +269,7 @@ additions to ZIGSTYLE:
 - **Never use, deprecated in 0.17:**
   `Compile.out_filename` (`std.zig.binNameAlloc`), `LazyPath.cwd_relative`
   (`b.graph.cwdRelativePath`), `std.fs.path` (`std.Io.Dir.path`),
+  `std.Io.Dir.path.resolve` (`resolveAlloc`; an alias, so nothing warns),
   `std.fmt.allocPrint` (`allocator.print`), `std.mem.indexOf*`
   (`std.mem.find*`), `std.builtin` (`std.lang`). Optimize modes are
   `.debug`, `.safe`, `.fast`, `.small`.
@@ -655,6 +669,44 @@ additions to ZIGSTYLE:
   ignoring case as macOS and Windows file systems do. An unknown `.type`
   fails the parse. Each `resolve` call reads `package.zon` again and makes its
   own `install_path` module; hand a program one call's module.
+- **`UserInstall` (`UserInstall.add`):** a step for a developer's `make
+  install`: `InstallLookup.find` for the executable's target (`Install.resolve`
+  without the `install_path` module it would build for nothing), refused
+  unless its OS and CPU architecture are the host's, since `~` is the running
+  user's and the program must run here. Every check (both or neither of
+  `app` and `exe`, an app for the wrong type, a Linux application directory
+  not named `bin`) comes before the run is created, so a refusal adds no
+  host tool to the graph. Then one host tool run (`UserInstallRun`),
+  `zigbuildx install-user <directory template> [--file=<dest>=<path>]…
+  [--tree=<dest>=<dir>]… [--touch=<dest>]…`, `has_side_effects` set, as it
+  writes outside the cache. The tool fills the template with `InstallPath`
+  for the host's OS and the process environment, then per item: `--file`
+  `Dir.copyFile` (an atomic file renamed into place, the source's permissions,
+  a new timestamp, so a running executable is replaced, never written into;
+  on Windows, where that rename fails with `AccessDenied` or `FileBusy` while
+  the program runs, the file there is renamed to `<dest>.zigbuildx-old`, which
+  Windows allows, the copy retried, and the old file deleted when it can be,
+  else by the next install), `--tree` `File.copyTree` into
+  `<dest>.zigbuildx-new`, then the one there renamed to `<dest>.zigbuildx-old`,
+  the new one renamed in, and the old one deleted (a failed copy or rename
+  leaves the installed tree; leftovers of an interrupted run are deleted
+  first), `--touch` `setTimestampsNow` when it exists. A failure logs the
+  destination and exits 1 (`error.InstallFailed`). Destinations are
+  relative to the directory and contained (`File.isContainedPath`), with one
+  leading `../` allowed: a Linux `.application` (its directory must be named
+  `bin`) puts `../share/applications/<linux name>.desktop`
+  (`App.addDesktopEntry`) and `../share/icons/hicolor/256x256/apps/<linux
+  name>.png` beside the executable and touches `../share/icons/hicolor`
+  (`AppBundle.linuxDesktopPath` and `linuxIconPath`, which `App`'s install
+  and `Package` use too);
+  macOS passes `App.addBundle`'s directory as `--tree=<name>.app`; any other
+  OS, and every other type, the executable as `<product name><exe ext>`.
+  Why: Zig's install steps (`updateFile`) give a copy its source's timestamp,
+  the cache's, and GTK rescans an icon theme only when the theme directory's
+  own timestamp moves, so a plain install's new icon or entry went unseen by
+  a running GNOME Shell. Nothing is signed (`App`'s rule), and no
+  `update-desktop-database` runs: the shell watches the applications
+  directory itself, and `mimeinfo.cache` serves only `MimeType`.
 - **`Ipa` (`Ipa.add`):** one host tool run (`IpaRun`): `zigbuildx ipa
   <out> --name= --identifier= --version= --build= --platform=<sdk> --min=
   --exe=<file arg> [--file=<name>=<file arg>]… [--plist-extra=<file arg>]
@@ -779,7 +831,12 @@ additions to ZIGSTYLE:
 - **rpm 6 refuses unsigned packages** (`%_pkgverify_level` is `all`):
   `rpm -i` fails with "no signature" unless given `--nosignature`, while
   `dnf install ./x.rpm` warns and installs. Signing stays a packager's.
-- **Compatibility:** 7.6.0 writes `App.document_types` into every
+- **Compatibility:** 7.7.0 adds `UserInstall`, `UserInstallOptions`, the
+  host tool's `install-user` command and the public
+  `AppBundle.linuxDesktopPath`, `AppBundle.linuxIconPath`,
+  `App.linux_applications` and `App.linux_icon_theme`, and drops a blank line
+  7.6.0 wrote before `Info.plist`'s `</dict>`; nothing else changes for a
+  consumer that does not call `UserInstall.add`. 7.6.0 writes `App.document_types` into every
   `Info.plist`, so a consumer's `plist_extra` must drop its own
   `CFBundleDocumentTypes`; `CFBundleIconFile` moves to the dictionary's end,
   which changes no reader. Nothing else changes. 7.5.0 adds `Install`, `InstallOptions`, `InstallType`,

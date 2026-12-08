@@ -632,7 +632,7 @@ fn expectVendorRefused(tree: *mod.testing.TestTree, zig: []const u8, environ_map
     const outcome = try runIn(tree, "app", &.{ zig, "build", "vendor" }, environ_map);
     try std.testing.expect(!outcome.ok);
     if (std.mem.find(u8, outcome.output, message) == null) {
-        std.debug.print("expected \"{s}\" in:\n{s}\n", .{ message, outcome.output });
+        log.warn("expected \"{s}\" in:\n{s}", .{ message, outcome.output });
         return error.TestUnexpectedResult;
     }
 }

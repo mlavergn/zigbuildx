@@ -29,7 +29,7 @@ It covers three jobs:
 | `Swift` | Builds a Swift dylib that a Zig package links against |
 | `App` | Installs a GUI executable as its platform expects: a macOS `.app` bundle, or a Linux desktop entry and icon |
 | `Package` | Builds installable packages from `package.zon` and the build's artifacts: a `.deb` and an `.rpm` for Linux, a `.dmg` for macOS |
-| `Install` | Says where each of a project's products installs for one user on the target's OS (an application, a binary, a login program, a daemon), from `package.zon`, and hands the program the code that finishes the path where it runs |
+| `Install` | Says where each of a project's products installs for one user on the target's OS (an application, a binary, a login program, a daemon), from `package.zon`, and hands the program the code that finishes the path where it runs; `UserInstall` installs one there for the user running the build |
 | `Ipa` | Builds an iOS or tvOS app as Xcode would lay it out, signs it through zigcodesign, and packs its `.ipa` |
 | `Android` | Builds Android native libraries against the NDK |
 | `Docs` | Includes private declarations in Zig's generated documentation, and serves the site locally |
@@ -334,10 +334,41 @@ const dir = try InstallPath.resolve(allocator, builtin.os.tag, environ_map, @imp
 
 `directory` is null, with `problem` saying why, when `package.zon` has a
 problem, lists no product by that name, or the target is not macOS, Windows
-or Linux. Nothing is copied or registered:
+or Linux. `Install.resolve` copies and registers nothing:
 the program installs itself, and registers a login program or daemon with
 launchd, Task Scheduler or systemd, as its own commands decide. A daemon's
 files are the user's, so the program it runs as that user can replace them.
+
+To install a product for the developer running the build (a `make install`),
+declare a step with `UserInstall.add`. When it runs, it fills in that user's
+`~` and copies the product into the directory above:
+
+```zig
+b.step("app-install", "Install Acme for this user").dependOn(zigbuildx.UserInstall.add(b, .{ .name = "Acme", .app = app })); // an .application: the AppBundle
+b.step("cli-install", "Install acmectl for this user").dependOn(zigbuildx.UserInstall.add(b, .{ .name = "acmectl", .exe = ctl })); // any other type: the executable
+```
+
+- An `.application` installs as its platform runs it: `Acme.app` on macOS
+  (copied beside the one there, then swapped in whole, so a failed copy
+  leaves the old one), on Linux `bin/<linux name>` with its
+  desktop entry under `~/.local/share/applications` and its icon under
+  `~/.local/share/icons`, elsewhere the executable.
+- Any other type installs its executable, named for the product
+  (`acmectl`, whatever the artifact is called).
+- Every file is written new, so it carries the time it was installed (a
+  plain install keeps the cache's), and a running program's file is
+  replaced, never written over. Windows will not replace a running
+  program's file, so there it is renamed to `<name>.zigbuildx-old` first and
+  deleted once the program exits, at the next install. On Linux `share/icons/hicolor` is touched
+  too: a running GNOME or GTK desktop then shows the new entry and icon
+  without a restart.
+- It runs every time it is asked for, and only for this machine's OS and
+  CPU architecture (`-Dtarget` for another fails it). Nothing is signed: sign an installed
+  `.app` afterwards when the Mac needs it (`codesign --force --sign -`).
+- A step that cannot install fails with the reason: no such product, both
+  `app` and `exe` given or neither, an `.application` given no `app` or
+  another type given one, or a problem `Install.resolve` reports. A copy that
+  fails names the file it could not write.
 
 ### iOS and tvOS apps (`.ipa`)
 

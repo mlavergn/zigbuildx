@@ -90,6 +90,24 @@ pub const AppBundle = struct {
     pub fn linuxName(self: *const Self) []const u8 {
         return if (self.linux_name.len != 0) self.linux_name else self.name;
     }
+
+    /// The desktop entry's path under a Linux prefix.
+    ///
+    /// - `self`: The app.
+    /// - `allocator`: Owns the path.
+    /// - Returns: `share/applications/<linux name>.desktop`; allocation errors.
+    pub fn linuxDesktopPath(self: *const Self, allocator: std.mem.Allocator) ![]u8 {
+        return allocator.print("{s}/{s}.desktop", .{ App.linux_applications, self.linuxName() });
+    }
+
+    /// The icon's path under a Linux prefix.
+    ///
+    /// - `self`: The app.
+    /// - `allocator`: Owns the path.
+    /// - Returns: `share/icons/hicolor/256x256/apps/<linux name>.png`; allocation errors.
+    pub fn linuxIconPath(self: *const Self, allocator: std.mem.Allocator) ![]u8 {
+        return allocator.print("{s}/{s}/apps/{s}.png", .{ App.linux_icon_theme, App.linux_icon_size, self.linuxName() });
+    }
 };
 
 /// Installs a GUI executable the way its platform expects.
@@ -101,6 +119,10 @@ pub const App = struct {
     const Self = @This();
     /// `LSMinimumSystemVersion` when the target states no macOS floor.
     pub const default_macos_min = "13.0";
+    /// The Linux prefix's folder of desktop entries.
+    pub const linux_applications = "share/applications";
+    /// The Linux prefix's icon theme folder, which desktops watch for new icons.
+    pub const linux_icon_theme = "share/icons/hicolor";
     /// The `share/icons/hicolor` size directory the Linux icon goes in.
     pub const linux_icon_size = "256x256";
     /// The most numbers `CFBundleVersion` takes: `major.minor.patch`.
@@ -317,10 +339,10 @@ pub const App = struct {
         const install = b.addInstallArtifact(options.exe, .{ .dest_dir = .{ .override = .{ .custom = bin } }, .dest_sub_path = options.linuxName() });
         const desktop_name = b.fmt("{s}.desktop", .{options.linuxName()});
         const desktop = b.addWriteFiles().add(desktop_name, Self.desktopText(b.allocator, options) catch @panic("OOM"));
-        const applications = Self.linuxPath(b.allocator, subdir, b.fmt("share/applications/{s}", .{desktop_name})) catch @panic("OOM");
+        const applications = Self.linuxPath(b.allocator, subdir, options.linuxDesktopPath(b.allocator) catch @panic("OOM")) catch @panic("OOM");
         const install_desktop = b.addInstallFile(desktop, applications);
         install.step.dependOn(&install_desktop.step);
-        const install_icon = if (options.png) |png| b.addInstallFile(png, Self.linuxPath(b.allocator, subdir, b.fmt("share/icons/hicolor/{s}/apps/{s}.png", .{ Self.linux_icon_size, options.linuxName() })) catch @panic("OOM")) else null;
+        const install_icon = if (options.png) |png| b.addInstallFile(png, Self.linuxPath(b.allocator, subdir, options.linuxIconPath(b.allocator) catch @panic("OOM")) catch @panic("OOM")) else null;
         if (install_icon) |icon| install.step.dependOn(&icon.step);
         // Every install waits on the failure, or bad options would still install the desktop entry and icon.
         if (Self.addProblemFail(b, options)) |fail| {
@@ -427,8 +449,7 @@ pub const App = struct {
             \\    <key>LSMinimumSystemVersion</key><string>{s}</string>
             \\    <key>NSHighResolutionCapable</key><true/>
             \\    <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
-            \\{s}
-            \\</dict>
+            \\{s}</dict>
             \\</plist>
             \\
         , .{
@@ -718,6 +739,18 @@ test "linux_name names the Linux files and the window class, name what people se
     const message = (try App.problem(allocator, bundle)).?;
     defer allocator.free(message);
     try std.testing.expect(std.mem.find(u8, message, "linux_name \"a/b\"") != null);
+}
+
+test "the desktop entry's and icon's paths take the Linux name" {
+    const allocator = std.testing.allocator;
+    var bundle = testBundle();
+    bundle.linux_name = "zig-app";
+    const desktop = try bundle.linuxDesktopPath(allocator);
+    defer allocator.free(desktop);
+    try std.testing.expectEqualStrings("share/applications/zig-app.desktop", desktop);
+    const icon = try bundle.linuxIconPath(allocator);
+    defer allocator.free(icon);
+    try std.testing.expectEqualStrings("share/icons/hicolor/256x256/apps/zig-app.png", icon);
 }
 
 test "linuxPath puts the layout under linux_subdir" {

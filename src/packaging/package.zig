@@ -298,8 +298,8 @@ pub const Package = struct {
         for (options.programs) |exe| try entries.append(allocator, .{ .path = exe.getEmittedBin(), .dest = try allocator.print("usr/bin/{s}", .{exe.name}), .mode = executable });
         if (options.app) |app| {
             try entries.append(allocator, .{ .path = app.exe.getEmittedBin(), .dest = try allocator.print("usr/bin/{s}", .{app.linuxName()}), .mode = executable });
-            try entries.append(allocator, .{ .path = mod.platform.App.addDesktopEntry(b, app), .dest = try allocator.print("usr/share/applications/{s}.desktop", .{app.linuxName()}), .mode = plain });
-            if (app.png) |png| try entries.append(allocator, .{ .path = png, .dest = try allocator.print("usr/share/icons/hicolor/{s}/apps/{s}.png", .{ mod.platform.App.linux_icon_size, app.linuxName() }), .mode = plain });
+            try entries.append(allocator, .{ .path = mod.platform.App.addDesktopEntry(b, app), .dest = try allocator.print("usr/{s}", .{try app.linuxDesktopPath(allocator)}), .mode = plain });
+            if (app.png) |png| try entries.append(allocator, .{ .path = png, .dest = try allocator.print("usr/{s}", .{try app.linuxIconPath(allocator)}), .mode = plain });
         }
         for (options.libraries) |library| try entries.append(allocator, .{ .path = library.path, .dest = try allocator.print("usr/lib/{s}/{s}", .{ info.name, library.name }), .mode = plain });
         for (options.files) |file| try entries.append(allocator, .{ .path = file.path, .dest = try allocator.print("usr/{s}", .{file.dest}), .mode = if (file.executable) executable else plain });
