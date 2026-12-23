@@ -14,6 +14,8 @@ pub const PackageLibrary = @import("package.zig").PackageLibrary;
 pub const PackageInfo = @import("package_info.zig").PackageInfo;
 /// One thing a project installs for one user, from `package.zon`'s `.products`.
 pub const PackageProduct = @import("package_product.zig").PackageProduct;
+/// Where a product keeps its files, as `package.zon`'s `.paths` overrides zigbuildx's layout.
+pub const PackagePaths = @import("package_paths.zig").PackagePaths;
 /// The host tool's `package` command.
 pub const PackageRun = @import("package_run.zig").PackageRun;
 /// What a package installs, sorted, with every directory.

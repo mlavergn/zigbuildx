@@ -1,6 +1,6 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to coding agents working with code in this repository.
 
 ## Project
 
@@ -89,6 +89,16 @@ zig fetch --save=zigbuildx ../zigbuildx   # from the scratch package
   no `.zigbuildx-new` or `.zigbuildx-old` left beside it, and a second run
   with nothing rebuilt installs again. On Windows, which can only be
   compiled here, a running program's replacement is left to a Windows host.
+- **`Platform`:** a scratch consumer whose program imports `package` and
+  prints each constant and resolved path: `zig build run` on macOS, then
+  `-Dtarget=x86_64-windows` and `-Dtarget=aarch64-linux-musl` compile (the
+  generated `package.zig` in `.zig-cache` shows each OS's spelling).
+  Creating `package.zon` with a `.product_slug`, then only a
+  `.product_bundle_identifier` (its last part, lower-cased, becomes the slug),
+  then `.paths` overrides with `{product_slug}` and `{name}` (Windows spells
+  them with `\`), setting a bad slug (`a/b`: the compile error carries the
+  message), and deleting it each re-run `build()`; a second unchanged `zig
+  build` does not.
 - **`Package`:** the same scratch consumer with a program, a fake library,
   a file and the `App`, without and then with a `package.zon`:
   `-Dtarget=aarch64-linux-musl` (podman's machine is arm64, so the programs
@@ -141,7 +151,7 @@ zig fetch --save=zigbuildx ../zigbuildx   # from the scratch package
 ```
 build.zig              the public surface: re-exports Deps, Git, Xcode, Swift,
                        App, AppBundle, AppFile, AppOpens, Android, AndroidAbi,
-                       Package, PackageOptions, PackageFile, PackageLibrary,
+                       Platform, Package, PackageOptions, PackageFile, PackageLibrary,
                        PackageInfo, PackageProduct, Install, InstallOptions,
                        InstallType, UserInstall, UserInstallOptions, Ipa, IpaOptions, IpaSigning, IpaOutput
                        and Docs;
@@ -167,16 +177,20 @@ src/deps/              dependencies, distribution builds and vendoring
   updated.zig          Updated: what an update moved or skipped
   release_pin.zig      ReleasePin: `git+` URLs and release tags for `zigbuildx-pin`
   tool_artifact.zig    ToolArtifact: finds the host tool for a consumer's build, by `Deps`
-src/platform/          target platforms' SDKs and toolchains, and the app
+src/platform/          target platforms' SDKs and toolchains, the app, and the
+                       user's directories
   xcode.zig            Xcode: Apple SDKs, the macOS floor, frameworks, xcframeworks
   swift.zig            Swift: swiftc dylibs
   app.zig              App: a GUI executable's macOS `.app` or Linux desktop entry
   android.zig          Android: the NDK
   android_abi.zig      AndroidAbi: an ABI and its Zig target
+  platform.zig         Platform: the generated `package` module, `package.zon`'s
+                       fields and the user's directories
 src/packaging/         installable packages of what the build makes
   package.zig          Package: `zig build package`, the formats for the target, the /usr layout
   package_info.zig     PackageInfo: `package.zon`, its defaults and checks
   package_product.zig  PackageProduct: one `.products` entry, a name and an InstallType
+  package_paths.zig    PackagePaths: `package.zon`'s `.paths` overrides, their tokens and checks
   package_run.zig      PackageRun: the host tool's `package` command
   payload.zig          Payload: the files and their directories, sorted; gzip
   payload_file.zig     PayloadFile: one file or directory a package installs
@@ -659,8 +673,15 @@ additions to ZIGSTYLE:
   the running machine's. `module` is `install_path.zig`, `@embedFile`d into
   a `WriteFile` so a consumer needs no path into zigbuildx's package; that
   file must import only std and log nothing. Its `resolve` takes the OS as a
-  parameter (Windows' home is `USERPROFILE`), so its tests run on every host,
-  and answers null when the environment names no home. A problem is
+  parameter, so its tests run on every host, and answers null when the
+  environment names no home. `~` is `InstallPath.home`: `HOME`, and on
+  Windows `USERPROFILE` only (Windows never sets `HOME`; Git Bash, MSYS2,
+  Cygwin or the user may, MSYS2's at `C:\msys64\home\<user>`, so reading it
+  would give a program another home when started from a shell than from
+  Explorer), an empty value absent, a trailing separator trimmed before the
+  join. `resolveFrom` takes
+  a home the caller already holds; an empty one leaves `~/x` as the relative
+  `x`, as `path.join` with it did, never `/x` at the root. A problem is
   `problem`, never a failing step, since `directory` is a configure-time
   value the consumer feeds its own options. `PackageInfo.problem` refuses, in a
   products name and `product_name` alike (`productNameProblem`, one message),
@@ -707,11 +728,49 @@ additions to ZIGSTYLE:
   a running GNOME Shell. Nothing is signed (`App`'s rule), and no
   `update-desktop-database` runs: the shell watches the applications
   directory itself, and `mimeinfo.cache` serves only `MimeType`.
+- **`Platform` (`Platform.module`):** configure-time only, no step of its
+  own: a `WriteFile` of `package.zig` and `install_path.zig`
+  (`Install.path_source`, the one embedding of `InstallPath`), and a module
+  rooted at `package.zig` with no target, so it takes its importer's. It
+  reads `package.zon` through `Package.loadInfo` (declared the same way) and
+  writes `name`, `version`, `product_name`, `product_bundle_identifier`,
+  `product_slug` and four paths as constants, each with a function
+  (`binPath`, `configPath`, `configFilePath`, `cachePath`) that hands it to
+  `InstallPath.resolve` with `builtin.os.tag`, and a `…From(allocator,
+  home_dir)` twin over `InstallPath.resolveFrom`, for code that holds the
+  home already; `home` and `resolveFrom` wrap theirs (a parameter named
+  `home` would shadow `home`, a compile error). Each path is a `switch
+  (builtin.os.tag)` over `.macos`, `.windows` and `else`, so one module
+  serves every target and `build()` needs none: `bin_path` takes
+  `InstallLayout.binary`'s three columns (so it can't drift from `Install`
+  and `UserInstall`), the others `PackagePaths.default_config` and
+  `default_cache` (`~/.config/{product_slug}`, `~/.cache/{product_slug}`;
+  `config_file_path` is `config` plus `/config.zon`). A `.paths` override
+  replaces its template, `.bin` the three columns; `PackagePaths.fill`
+  writes `{product_slug}` and `{name}` in one pass and spells `/` as `\` for
+  `.windows`. `PackagePaths.problem` refuses an override that is not `~` or
+  `~/` then parts none empty, `.` or `..`, with no `\`, `:`, control
+  character or brace outside the two tokens. `InstallLookup.directoryFor`
+  takes `.paths.bin` for `.binary` and Linux's `.application` (macOS's and
+  Windows' applications have places of their own), so `Install`,
+  `UserInstall` and the module agree; `UserInstall`'s refusal of a Linux
+  application directory not named `bin` still holds. Strings are written
+  through `std.zig.fmtString`. A
+  `package.zon` problem makes `package.zig` a top-level `comptime {
+  @compileError(...) }`, so only a compile that imports it fails, the same
+  scoping `App` gets from `b.addFail`. `PackageInfo.product_slug` defaults
+  in `withDefaults` to `product_bundle_identifier`'s last part, lower-cased
+  (an identifier ending in `.` has none), else `name`, and is checked by
+  `productNameProblem` (a path segment, as `product_name`) after the
+  identifier, so a slug taken from a bad one is reported as the identifier. Why: home-relative paths were re-declared in
+  each project as `-Ddata-dir`/`-Dconfig-dir` options and joined with `HOME`
+  by hand; constants that keep `~` bake no one's home into the binary, and
+  `package.zon` names the directory so programs can share one.
 - **`Ipa` (`Ipa.add`):** one host tool run (`IpaRun`): `zigbuildx ipa
   <out> --name= --identifier= --version= --build= --platform=<sdk> --min=
   --exe=<file arg> [--file=<name>=<file arg>]… [--plist-extra=<file arg>]
   [--assets=<dir arg> [--app-icon=]] [--zigcodesign= [--certificate=
-  --key=] [--profile=] [--entitlements=]] [--ipa]`, writing
+  --key=] [--profile=] [--entitlements=] [--store [--development]]] [--ipa]`, writing
   `<out>/<name>.app` and, with `--ipa` (a device target signed with an
   identity), `<out>/<name>.ipa`. The platform (`IpaPlatform.of`) is the
   executable's target, and `MinimumOSVersion` its stated minimum
@@ -741,14 +800,22 @@ additions to ZIGSTYLE:
   `IpaRun.boundEntitlements`); then `zigcodesign sign` in place
   (`--certificate-der-file`, or `--pem-file` when the certificate holds
   `-----BEGIN`; `--pem-file <key>`; `--entitlements-xml-file`), ad hoc
-  without an identity. Checks (`Ipa.problem`) fail the step:
+  without an identity (`--ad-hoc`, a Simulator's included, so a configured
+  zigsecrets store is never read and a broken one cannot fail an unsigned build). With `--store` (`IpaSigning.store`, added
+  2026-12-20) no identity or profile is passed: `zigcodesign sign
+  --from-store [--development]` reads them from its configured zigsecrets
+  store (`~/.config/codesign/config.zon`, through the inherited `HOME`),
+  embeds the profile itself, and fails with no store; `--entitlements` is
+  required and the only entitlements signed in. `IpaRun.signingProblem`
+  checks the tool's own arguments as `Ipa.problem` checks the build API's. Checks (`Ipa.problem`) fail the step:
   `App.bundleProblem` (name, identifier, version) and
   `App.bundleFileProblem`, shared with `App.problem`; a file name with `=`
   or whose first part is the executable or one of `Ipa.reserved_names`
   (`Info.plist`, `embedded.mobileprovision`, `_CodeSignature`,
   `Assets.car`; case ignored, as a Mac's file system ignores it); a
-  Simulator with an identity, a profile without one, half an identity, an
-  empty `zigcodesign`, an icon without assets, and a build number that is
+  Simulator with an identity, a profile without one, half an identity,
+  `store` with a certificate, key or profile or without entitlements,
+  `development` without `store`, an empty `zigcodesign`, an icon without assets, and a build number that is
   not plain numbers.
 - **Why `Ipa` works this way:** everything that reads the toolchain runs
   in the tool, none at configure time, so a cached configure never holds
@@ -831,7 +898,12 @@ additions to ZIGSTYLE:
 - **rpm 6 refuses unsigned packages** (`%_pkgverify_level` is `all`):
   `rpm -i` fails with "no signature" unless given `--nosignature`, while
   `dnf install ./x.rpm` warns and installs. Signing stays a packager's.
-- **Compatibility:** 7.7.0 adds `UserInstall`, `UserInstallOptions`, the
+- **Compatibility:** 7.8.0 adds `Platform`, `package.zon`'s
+  `product_slug` and `paths` (`PackagePaths`), `Install.path_file_name`/`path_source`,
+  `InstallPath.home`/`resolveFrom`, and `IpaSigning.store` and `development`.
+  Nothing else changes for a consumer that does not call
+  `Platform.module` or set them, except that `package.zon` refuses a bad
+  `product_slug`, `product_bundle_identifier` or `paths`. 7.7.0 adds `UserInstall`, `UserInstallOptions`, the
   host tool's `install-user` command and the public
   `AppBundle.linuxDesktopPath`, `AppBundle.linuxIconPath`,
   `App.linux_applications` and `App.linux_icon_theme`, and drops a blank line

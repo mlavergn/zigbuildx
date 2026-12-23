@@ -22,6 +22,10 @@ pub const Install = struct {
     const Self = @This();
     /// The name to import `module` as.
     pub const module_name = "install_path";
+    /// The file `module` is made of, `InstallPath`, std only; `Platform.module` embeds it too.
+    pub const path_file_name = "install_path.zig";
+    /// Its text, embedded so a consumer gets it without naming zigbuildx's package.
+    pub const path_source = @embedFile(path_file_name);
 
     /// The product, from `package.zon`; null with `problem`.
     product: ?mod.packaging.PackageProduct = null,
@@ -41,8 +45,7 @@ pub const Install = struct {
     /// - Returns: The product, its directory and the module, or the problem.
     pub fn resolve(b: *std.Build, options: InstallOptions) Self {
         const files = b.addWriteFiles();
-        // Embedded, so a consumer gets the file without naming zigbuildx's package.
-        const module = b.createModule(.{ .root_source_file = files.add("install_path.zig", @embedFile("install_path.zig")) });
+        const module = b.createModule(.{ .root_source_file = files.add(path_file_name, path_source) });
         const found = mod.InstallLookup.find(b, options);
         return .{ .product = found.product, .directory = found.directory, .problem = found.problem, .module = module };
     }

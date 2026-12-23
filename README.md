@@ -16,7 +16,8 @@ It covers three jobs:
   refs their manifests declare in a distribution build, or from one
   vendored tarball that needs no network.
 - **Platforms.** Apple SDKs and `.xcframework`s, Swift dylibs, the Android
-  NDK, and GUI apps laid out as their platform runs them.
+  NDK, GUI apps laid out as their platform runs them, and the directories a
+  program keeps its files in.
 - **Delivery.** What a build hands on: unsigned `.deb`, `.rpm` and `.dmg`
   packages, a signed iOS or tvOS app and its `.ipa`, and generated docs
   that include private declarations, served locally.
@@ -29,6 +30,7 @@ It covers three jobs:
 | `Swift` | Builds a Swift dylib that a Zig package links against |
 | `App` | Installs a GUI executable as its platform expects: a macOS `.app` bundle, or a Linux desktop entry and icon |
 | `Package` | Builds installable packages from `package.zon` and the build's artifacts: a `.deb` and an `.rpm` for Linux, a `.dmg` for macOS |
+| `Platform` | Hands the program `package.zon`'s name and version and the directories it keeps its files in (`~/.local/bin`, `~/.config/<name>`, `~/.cache/<name>`), as constants and as functions that fill in the home where it runs |
 | `Install` | Says where each of a project's products installs for one user on the target's OS (an application, a binary, a login program, a daemon), from `package.zon`, and hands the program the code that finishes the path where it runs; `UserInstall` installs one there for the user running the build |
 | `Ipa` | Builds an iOS or tvOS app as Xcode would lay it out, signs it through zigcodesign, and packs its `.ipa` |
 | `Android` | Builds Android native libraries against the NDK |
@@ -89,7 +91,7 @@ make validate   # the gate: format, lint, build, test, cross-compile
 make vendor     # the end-to-end check of zig build vendor (about a minute), before a release
 ```
 
-`CLAUDE.md` describes how each extension works.
+`AGENTS.md` describes how each extension works.
 
 ## Configuration
 
@@ -131,7 +133,7 @@ make vendor     # the end-to-end check of zig build vendor (about a minute), bef
 ```
 
 - **`package.zon`**, beside `build.zig.zon`: what a package says about
-  itself (see *Packages*).
+  itself (see *Packages*), and the folder its programs keep files in (see *User directories*).
 - **Environment:** `ANDROID_HOME` or `ANDROID_SDK_ROOT`, and
   `ANDROID_NDK_HOME` or `ANDROID_NDK_ROOT`, each falling back to Android
   Studio's defaults.
@@ -309,7 +311,8 @@ package name:
 | `.login` | `~/Library/Application Support/<product>` | `%LOCALAPPDATA%\<product>` | `~/.local/share/<product>` |
 | `.daemon` | `~/Library/Application Support/<product>` | `%LOCALAPPDATA%\<product>` | `~/.local/share/<product>` |
 
-Any other OS has no directory. A product's name, like `product_name`, must
+`package.zon`'s `.paths.bin` moves `.binary` and Linux's `.application`
+(see *User directories*). Any other OS has no directory. A product's name, like `product_name`, must
 not be `.` or `..` or hold `/ \ " ` $ % :` or a control character, and no two
 may differ only in case, since macOS and Windows ignore it.
 
@@ -370,6 +373,77 @@ b.step("cli-install", "Install acmectl for this user").dependOn(zigbuildx.UserIn
   another type given one, or a problem `Install.resolve` reports. A copy that
   fails names the file it could not write.
 
+### User directories
+
+`Platform.module` gives a program `package.zon`'s fields and the directories
+it keeps its files in, so every project spells them the same way:
+
+```zig
+exe.root_module.addImport(zigbuildx.Platform.module_name, zigbuildx.Platform.module(b)); // "package"
+```
+
+```zig
+const package = @import("package");
+const settings = try package.configFilePath(allocator, environ_map) orelse return error.NoHome;
+```
+
+| Constant (function) | macOS, Linux | Windows |
+|---|---|---|
+| `bin_path` (`binPath`) | `~/.local/bin` | `%USERPROFILE%\.local\bin` |
+| `config_path` (`configPath`): settings and data | `~/.config/<product_slug>` | `~\.config\<product_slug>` |
+| `config_file_path` (`configFilePath`) | `~/.config/<product_slug>/config.zon` | `~\.config\<product_slug>\config.zon` |
+| `cache_path` (`cachePath`) | `~/.cache/<product_slug>` | `~\.cache\<product_slug>` |
+
+- The constants keep `~` (Windows: `%USERPROFILE%`): the binary holds no
+  one's home. Each function fills it in from the environment where the
+  program runs (`HOME`; on Windows `USERPROFILE`, which Windows always sets,
+  never a `HOME` a shell may add), and answers null
+  when the environment names no home.
+- Code that already holds the home calls the `From` forms instead
+  (`package.configPathFrom(allocator, home)`), or `package.resolveFrom` for
+  a path under a directory; `package.home(environ_map)` reads the home by
+  the same rule:
+
+  ```zig
+  const logs = try package.resolveFrom(allocator, home, package.config_path ++ "/logs");
+  ```
+- One module serves every target: it picks the separator for the OS it is
+  compiled for. `bin_path` is where `.binary` products install (see
+  *Install locations*).
+- The module also holds `name`, `version`, `product_name`,
+  `product_bundle_identifier` and `product_slug`, completed as
+  `Package` completes them.
+- `product_slug` is the product's short, path-safe name: one directory name
+  under `~/.config` and `~/.cache`. It defaults to the last part of
+  `product_bundle_identifier`, lower-cased (`com.example.Acme` gives `acme`),
+  else the package name, so renaming the identifier moves the directories.
+  Programs that share one directory set the same slug:
+
+  ```zig
+  .{ .product_slug = "acme" } // ~/.config/acme for every Acme program
+  ```
+
+  It follows the rules of a product's name. A `package.zon` problem is the
+  module's compile error, so only a build that imports it fails. Editing,
+  creating or deleting `package.zon` runs `build()` again.
+- `package.zon`'s `.paths` overrides the layout. That is supported but not
+  recommended: the defaults are the layout every product shares. Each field
+  is optional, starts with `~`, is written with `/` (zigbuildx spells it with
+  `\` on Windows), and may hold `{product_slug}` and `{name}`, the package name:
+
+  ```zig
+  .paths = .{
+      .bin = "~/.local/bin", // also where .binary products and Linux's .application install
+      .config = "~/.config/{product_slug}", // config.zon stays inside it
+      .cache = "~/.cache/{product_slug}",
+  },
+  ```
+
+  `.bin` moves `Install` and `UserInstall` too, so the program and its
+  installer agree; for a Linux `.application` it must end in `/bin`, whose
+  `../share` holds the desktop entry.
+- Nothing is created: the program makes its directories when it first writes.
+
 ### iOS and tvOS apps (`.ipa`)
 
 `Ipa.add` turns an executable built for iOS or tvOS, device or Simulator,
@@ -403,6 +477,14 @@ const out = zigbuildx.Ipa.add(b, .{
   device. Without them it is signed ad hoc, as a Simulator runs it, with
   `.entitlements` naming any entitlements (an app group). Without
   `.signing` it is left unsigned.
+- **From a secrets store:** `.store = true` (with no `.certificate`, `.key`
+  or `.profile`) has zigcodesign sign with the App Store identity from the
+  zigsecrets store `zigcodesign configure` set up, and embed the profile of
+  the store's app whose bundle ID is `.identifier`; `.development = true`
+  takes the development identity and profile instead. Nothing is read into
+  the build: zigcodesign reads the store itself, and with none configured the
+  build fails rather than signing ad hoc. `.entitlements` is required: the
+  profile's are never signed in from the store.
 - **Profiles:** a profile made for another app fails the build. A wildcard
   profile (`TEAM.*`) is accepted, and the app is signed with its own
   identifier in place of the wildcard, as Xcode does.
@@ -414,7 +496,8 @@ const out = zigbuildx.Ipa.add(b, .{
 - **Refused** when the app is built: a bad name, identifier, version or
   build number; a target that is not iOS or tvOS, or states no minimum; a
   Simulator build given an identity, a profile without one, or half an
-  identity; an empty `.zigcodesign`; an `.app_icon` without `.assets`; a
+  identity; `.store` with a certificate, key or profile, or without
+  `.entitlements`, or `.development` without `.store`; an empty `.zigcodesign`; an `.app_icon` without `.assets`; a
   file named with `=`, or named like something the bundle already holds
   (the executable, `Info.plist`, `embedded.mobileprovision`,
   `_CodeSignature`, `Assets.car`, in any case).

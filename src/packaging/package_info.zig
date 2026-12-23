@@ -12,6 +12,7 @@ const mod = @import("module.zig");
 ///     .homepage = "https://example.com",
 ///     .product_name = "Hello",
 ///     .product_bundle_identifier = "com.example.hello",
+///     .product_slug = "hello", // the default here: product_bundle_identifier's last part
 ///     .products = .{ .{ .name = "Hello", .type = .application }, .{ .name = "hello-agent", .type = .daemon } },
 ///     .deb_depends = .{"libc6 (>= 2.31)"},
 ///     .rpm_requires = .{"glibc >= 2.31"},
@@ -19,7 +20,8 @@ const mod = @import("module.zig");
 /// ```
 ///
 /// An empty `name`, `version`, `summary` or `description` is filled in by
-/// `withDefaults` from `build.zig.zon`; the rest have defaults of their own.
+/// `withDefaults` from `build.zig.zon`, and an empty `product_slug` from
+/// `product_bundle_identifier`, else `name`; the rest have defaults of their own.
 pub const PackageInfo = struct {
     const Self = @This();
     /// The file read from the project root.
@@ -60,6 +62,14 @@ pub const PackageInfo = struct {
     /// `PRODUCT_BUNDLE_IDENTIFIER`, for the `AppBundle`'s `identifier` likewise.
     /// Empty for none.
     product_bundle_identifier: []const u8 = "",
+    /// The product's short, path-safe name, for `Platform.module`: one directory
+    /// name, under `~/.config` and `~/.cache` (`zagent` gives `~/.config/zagent`);
+    /// packages may share one. Default: `product_bundle_identifier`'s last part,
+    /// lower-cased (`com.example.hello` gives `hello`), else `name`.
+    product_slug: []const u8 = "",
+    /// Where the product keeps its files, overriding zigbuildx's layout.
+    /// Supported, but not recommended: the defaults are what every product shares.
+    paths: mod.PackagePaths = .{},
     /// What the project installs for one user, each with its install type,
     /// for `Install.resolve`. Empty for none.
     products: []const mod.PackageProduct = &.{},
@@ -78,7 +88,7 @@ pub const PackageInfo = struct {
         return std.zon.parse.fromSlice(Self, .{ .gpa = allocator, .arena = allocator, .source = source, .diagnostics = diagnostics });
     }
 
-    /// Fills the empty name, version, summary and description from `build.zig.zon`.
+    /// Fills the empty name, version, summary and description from `build.zig.zon`, and the slug from the bundle identifier or the name.
     ///
     /// - `self`: The fields `package.zon` set.
     /// - `allocator`: Allocator for a derived name.
@@ -95,6 +105,17 @@ pub const PackageInfo = struct {
         if (filled.version.len == 0) filled.version = manifest_version;
         if (filled.summary.len == 0) filled.summary = filled.name;
         if (filled.description.len == 0) filled.description = filled.summary;
+        if (filled.product_slug.len == 0) {
+            // The identifier's last part, unless it ends in a `.` and has none.
+            const last = if (std.mem.findScalarLast(u8, filled.product_bundle_identifier, '.')) |dot| filled.product_bundle_identifier[dot + 1 ..] else filled.product_bundle_identifier;
+            if (last.len == 0) {
+                filled.product_slug = filled.name;
+            } else {
+                const slug = try allocator.alloc(u8, last.len);
+                _ = std.ascii.lowerString(slug, last);
+                filled.product_slug = slug;
+            }
+        }
         return filled;
     }
 
@@ -133,6 +154,12 @@ pub const PackageInfo = struct {
         if (self.product_bundle_identifier.len != 0 and !mod.platform.App.isValidIdentifier(self.product_bundle_identifier)) {
             return try allocator.print("{s}: product_bundle_identifier \"{s}\" must be reverse DNS of letters, digits, '.' and '-' (com.example.app)", .{ file_name, self.product_bundle_identifier });
         }
+        // Empty only before `withDefaults`, which `Package.loadInfo` always applies; after the
+        // identifier, so a slug taken from a bad one is reported as the identifier.
+        if (self.product_slug.len != 0) {
+            if (try Self.productNameProblem(allocator, "product_slug", self.product_slug)) |message| return message;
+        }
+        if (try self.paths.problem(allocator, file_name)) |message| return message;
         for (self.products, 0..) |entry, index| {
             if (try Self.productNameProblem(allocator, "products entry", entry.name)) |message| return message;
             for (self.products[index + 1 ..]) |other| {
@@ -216,10 +243,10 @@ pub const PackageInfo = struct {
         return version.len != 0 and std.ascii.isDigit(version[0]) and Self.isMadeOf(version, ".+-");
     }
 
-    /// Describes what is wrong with a product's name: `product_name` or a `products` entry.
+    /// Describes what is wrong with a name used as one path segment: `product_name`, `product_slug` or a `products` entry.
     ///
     /// - `allocator`: Owns the message.
-    /// - `label`: What the message calls it (`product_name`, `products entry`).
+    /// - `label`: What the message calls it (`product_name`, `product_slug`, `products entry`).
     /// - `name`: The name.
     /// - Returns: The message, or null when nothing is wrong; allocation errors.
     fn productNameProblem(allocator: std.mem.Allocator, label: []const u8, name: []const u8) !?[]u8 {
@@ -274,8 +301,11 @@ test "parse reads the fields given and refuses an unknown one" {
     const allocator = arena.allocator();
     // SAFETY: parse fills it before returning error.ParseZon, the only path that reads it.
     var diagnostics: std.zon.parse.Diagnostics = undefined;
-    const info = try PackageInfo.parse(allocator, ".{ .summary = \"Says hello\", .product_name = \"Hello\", .product_bundle_identifier = \"com.example.hello\", .deb_depends = .{\"libc6\"} }", &diagnostics);
+    const info = try PackageInfo.parse(allocator, ".{ .summary = \"Says hello\", .product_name = \"Hello\", .product_bundle_identifier = \"com.example.hello\", .product_slug = \"shared\", .paths = .{ .cache = \"~/.cache/{name}\" }, .deb_depends = .{\"libc6\"} }", &diagnostics);
     try std.testing.expectEqualStrings("Says hello", info.summary);
+    try std.testing.expectEqualStrings("shared", info.product_slug);
+    try std.testing.expectEqualStrings("~/.cache/{name}", info.paths.cache);
+    try std.testing.expectEqualStrings("", info.paths.config);
     try std.testing.expectEqualStrings("Hello", info.product_name);
     try std.testing.expectEqualStrings("com.example.hello", info.product_bundle_identifier);
     try std.testing.expectEqualStrings("libc6", info.deb_depends[0]);
@@ -300,9 +330,16 @@ test "withDefaults fills the empty fields from build.zig.zon" {
     try std.testing.expectEqualStrings("1.2.0", filled.version);
     try std.testing.expectEqualStrings("my-tool", filled.summary);
     try std.testing.expectEqualStrings("my-tool", filled.description);
-    const given: PackageInfo = .{ .name = "hello", .version = "2.0.0", .summary = "Hi" };
+    try std.testing.expectEqualStrings("my-tool", filled.product_slug);
+    const given: PackageInfo = .{ .name = "hello", .version = "2.0.0", .summary = "Hi", .product_slug = "shared" };
     const kept = try given.withDefaults(allocator, "other", "1.0.0");
     try std.testing.expectEqualStrings("hello", kept.name);
+    try std.testing.expectEqualStrings("shared", kept.product_slug);
+    // Else the bundle identifier's last part, lower-cased; one ending in `.` gives the name.
+    const identified: PackageInfo = .{ .product_bundle_identifier = "com.example.MyApp" };
+    try std.testing.expectEqualStrings("myapp", (try identified.withDefaults(allocator, "hello", "1.0.0")).product_slug);
+    const dotted: PackageInfo = .{ .product_bundle_identifier = "com.example." };
+    try std.testing.expectEqualStrings("hello", (try dotted.withDefaults(allocator, "hello", "1.0.0")).product_slug);
     try std.testing.expectEqualStrings("2.0.0", kept.version);
     try std.testing.expectEqualStrings("Hi", kept.description);
     try std.testing.expectEqual(null, try kept.problem(allocator));
@@ -363,6 +400,10 @@ test "problem names the first bad field" {
         .{ .{ .name = "hello", .version = "1.0.0", .products = &.{.{ .name = "a:b", .type = .binary }} }, "products entry \"a:b\"" },
         .{ .{ .name = "hello", .version = "1.0.0", .products = &.{.{ .name = "a\tb", .type = .binary }} }, "products entry \"a\tb\"" },
         .{ .{ .name = "hello", .version = "1.0.0", .product_name = "a\x00b" }, "product_name \"a\x00b\"" },
+        .{ .{ .name = "hello", .version = "1.0.0", .product_slug = "a/b" }, "product_slug \"a/b\"" },
+        .{ .{ .name = "hello", .version = "1.0.0", .product_slug = ".." }, "product_slug \"..\"" },
+        .{ .{ .name = "hello", .version = "1.0.0", .product_slug = "a:b" }, "product_slug \"a:b\"" },
+        .{ .{ .name = "hello", .version = "1.0.0", .paths = .{ .config = "/etc/hello" } }, "paths.config \"/etc/hello\"" },
     };
     for (cases) |case| {
         const message = (try case[0].problem(allocator)).?;

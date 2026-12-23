@@ -3,8 +3,10 @@ const mod = @import("module.zig");
 
 /// How `Ipa.add` signs the bundle, through zigcodesign: an identity's
 /// certificate and key from files (never a keychain), the provisioning
-/// profile it embeds, and the entitlements. With no identity the bundle is
-/// signed ad hoc, as a Simulator runs it, with the entitlements still applied.
+/// profile it embeds, and the entitlements; or, with `store`, the identity
+/// and profile zigcodesign reads from the zigsecrets store `zigcodesign
+/// configure` set up. With neither the bundle is signed ad hoc, as a
+/// Simulator runs it, with the entitlements still applied.
 pub const IpaSigning = struct {
     const Self = @This();
     /// The `zigcodesign` program: a name on `PATH`, or a path from the package root.
@@ -19,6 +21,16 @@ pub const IpaSigning = struct {
     profile: ?[]const u8 = null,
     /// An entitlements plist signed in instead of the profile's; null for the profile's, or none.
     entitlements: ?[]const u8 = null,
+    /// Sign with the identity and profile from zigcodesign's configured
+    /// zigsecrets store (`~/.config/codesign/config.zon`) instead of files:
+    /// the App Store identity for a device, and the profile of the store's app
+    /// whose bundle ID is `IpaOptions.identifier`, which zigcodesign embeds.
+    /// `certificate`, `key` and `profile` stay null, and `entitlements` is
+    /// required: the profile's are never signed in from the store. A missing
+    /// store fails the build (`zigcodesign sign --from-store`), never signing ad hoc.
+    store: bool = false,
+    /// With `store`: the development identity and profile instead (`zigcodesign sign --development`).
+    development: bool = false,
 };
 
 /// What `Ipa.add` builds: an iOS or tvOS app, laid out flat as those
@@ -122,6 +134,8 @@ pub const Ipa = struct {
             if (signing.key) |path| run.addArg(b.fmt("--key={s}", .{path}));
             if (signing.profile) |path| run.addArg(b.fmt("--profile={s}", .{path}));
             if (signing.entitlements) |path| run.addArg(b.fmt("--entitlements={s}", .{path}));
+            if (signing.store) run.addArg("--store");
+            if (signing.development) run.addArg("--development");
         }
         if (packs_ipa) run.addArg("--ipa");
         return .{
@@ -133,9 +147,9 @@ pub const Ipa = struct {
     /// Reports whether signing uses an identity, rather than signing ad hoc.
     ///
     /// - `signing`: How the bundle is signed.
-    /// - Returns: `true` when it names a certificate and a key.
+    /// - Returns: `true` when it names a certificate and a key, or signs from the store.
     fn signs(signing: IpaSigning) bool {
-        return signing.certificate != null and signing.key != null;
+        return signing.store or (signing.certificate != null and signing.key != null);
     }
 
     /// Describes the first thing wrong with `options`, as the build's failure message.
@@ -162,6 +176,9 @@ pub const Ipa = struct {
         if ((signing.certificate == null) != (signing.key == null)) return try allocator.print("{s}: an identity needs both its certificate and its key", .{options.name});
         if (known.isSimulator() and Self.signs(signing)) return try allocator.print("{s}: a Simulator build is signed ad hoc, never with an identity", .{options.name});
         if (signing.profile != null and !Self.signs(signing)) return try allocator.print("{s}: a provisioning profile needs the identity it was made for", .{options.name});
+        if (signing.store and (signing.certificate != null or signing.key != null or signing.profile != null)) return try allocator.print("{s}: signing from the store takes no certificate, key or profile; zigcodesign reads them", .{options.name});
+        if (signing.store and signing.entitlements == null) return try allocator.print("{s}: signing from the store needs entitlements; the profile's are never signed in from it", .{options.name});
+        if (signing.development and !signing.store) return try allocator.print("{s}: development names the store's development identity, so it needs store", .{options.name});
         return null;
     }
 
@@ -232,6 +249,16 @@ test "problem names the first bad option" {
     // Ad hoc with entitlements, as a Simulator build with an app group is signed.
     options.signing = .{ .zigcodesign = "zigcodesign", .entitlements = "app.entitlements" };
     try std.testing.expectEqual(null, try Ipa.problem(allocator, options, .appletvsimulator, tv));
+    // From the store: an identity, so a device's alone, with nothing else named.
+    options.signing = .{ .zigcodesign = "zigcodesign", .store = true, .development = true, .entitlements = "app.entitlements" };
+    try std.testing.expectEqual(null, try Ipa.problem(allocator, options, .appletvos, tv));
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvsimulator, tv)).?, "Simulator build is signed ad hoc") != null);
+    options.signing = .{ .zigcodesign = "zigcodesign", .store = true };
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "needs entitlements") != null);
+    options.signing = .{ .zigcodesign = "zigcodesign", .store = true, .profile = "a.mobileprovision" };
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "takes no certificate, key or profile") != null);
+    options.signing = .{ .zigcodesign = "zigcodesign", .development = true };
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "needs store") != null);
 }
 
 test "problem refuses a bundle file the tool cannot pass or the bundle already holds" {

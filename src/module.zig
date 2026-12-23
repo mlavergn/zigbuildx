@@ -10,7 +10,7 @@ pub const is_debug = builtin.mode == .debug;
 pub const core = @import("core/module.zig");
 /// Sibling and worktree dependencies, distribution builds and vendoring: `Deps`, `Sync`, `Stage`, `Vendor`, ….
 pub const deps = @import("deps/module.zig");
-/// Target platforms' SDKs and toolchains, and the app laid out as each runs it: `Xcode`, `Swift`, `App`, `Android`.
+/// Target platforms' SDKs and toolchains, the app laid out as each runs it, and the user's directories: `Xcode`, `Swift`, `App`, `Android`, `Platform`.
 pub const platform = @import("platform/module.zig");
 /// Zig's generated documentation, extended and served: `Docs`, `DocsServer`.
 pub const docs = @import("docs/module.zig");

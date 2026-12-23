@@ -13,16 +13,17 @@ pub const InstallPath = struct {
     /// Fills in a leading `~`, `%LOCALAPPDATA%` and `%USERPROFILE%`.
     ///
     /// - `allocator`: Owns the directory.
-    /// - `os`: The OS it runs on: Windows' home is `USERPROFILE`, elsewhere `HOME`.
+    /// - `os`: The OS it runs on, for `home`'s rule.
     /// - `environ_map`: The process environment.
     /// - `template`: The directory from the build (`Install.directory`).
     /// - Returns: The directory, or null when the environment names no home; allocation errors.
     pub fn resolve(allocator: std.mem.Allocator, os: std.Target.Os.Tag, environ_map: *const std.process.Environ.Map, template: []const u8) !?[]u8 {
         var text: []u8 = try allocator.dupe(u8, template);
         errdefer allocator.free(text);
-        if (std.mem.startsWith(u8, text, "~") and (text.len == 1 or text[1] == '/' or text[1] == '\\')) {
-            const home = Self.value(environ_map, if (os == .windows) "USERPROFILE" else "HOME") orelse return Self.none(allocator, text);
-            const homed = try std.mem.concat(allocator, u8, &.{ home, text[1..] });
+        if (Self.startsAtHome(text)) {
+            const found = Self.home(os, environ_map) orelse return Self.none(allocator, text);
+            // A home that ends in a separator would otherwise double it on the join.
+            const homed = try std.mem.concat(allocator, u8, &.{ std.mem.trimEnd(u8, found, "/\\"), text[1..] });
             allocator.free(text);
             text = homed;
         }
@@ -39,6 +40,50 @@ pub const InstallPath = struct {
             text = try Self.replaced(allocator, text, "%USERPROFILE%", profile);
         }
         return text;
+    }
+
+    /// Fills in a leading `~`, `%LOCALAPPDATA%` and `%USERPROFILE%` from a home the caller already holds.
+    ///
+    /// - `allocator`: Owns the directory.
+    /// - `home_dir`: The user's home, as `home` reads it; empty leaves the path relative, as a join with it would.
+    /// - `template`: The directory from the build, or a path under one (`package.config_path ++ "/logs"`).
+    /// - Returns: The directory; allocation errors.
+    pub fn resolveFrom(allocator: std.mem.Allocator, home_dir: []const u8, template: []const u8) ![]u8 {
+        // A home that ends in a separator would otherwise double it on the join.
+        const base = std.mem.trimEnd(u8, home_dir, "/\\");
+        var text: []u8 = try allocator.dupe(u8, template);
+        errdefer allocator.free(text);
+        if (Self.startsAtHome(text)) {
+            // No home: `~/x` becomes `x`, never `/x` at the file system's root.
+            const rest = if (home_dir.len == 0) text[@min(text.len, 2)..] else text[1..];
+            const homed = try std.mem.concat(allocator, u8, &.{ base, rest });
+            allocator.free(text);
+            text = homed;
+        }
+        if (std.mem.find(u8, text, "%LOCALAPPDATA%") != null) {
+            const local = try std.mem.concat(allocator, u8, &.{ base, "\\AppData\\Local" });
+            defer allocator.free(local);
+            text = try Self.replaced(allocator, text, "%LOCALAPPDATA%", local);
+        }
+        if (std.mem.find(u8, text, "%USERPROFILE%") != null) text = try Self.replaced(allocator, text, "%USERPROFILE%", base);
+        return text;
+    }
+
+    /// Reads the user's home: `USERPROFILE` on Windows, `HOME` elsewhere.
+    ///
+    /// - `os`: The OS it runs on: Windows never reads `HOME`, which only a ported shell or the user sets, so a program finds one home however it starts.
+    /// - `environ_map`: The process environment.
+    /// - Returns: The home, borrowed from `environ_map`, or null when it is unset or empty.
+    pub fn home(os: std.Target.Os.Tag, environ_map: *const std.process.Environ.Map) ?[]const u8 {
+        return Self.value(environ_map, if (os == .windows) "USERPROFILE" else "HOME");
+    }
+
+    /// Reports whether a path starts with `~` as a whole component, which is the home.
+    ///
+    /// - `text`: The path.
+    /// - Returns: `true` for `~`, or `~` then `/` or `\\`.
+    fn startsAtHome(text: []const u8) bool {
+        return std.mem.startsWith(u8, text, "~") and (text.len == 1 or text[1] == '/' or text[1] == '\\');
     }
 
     /// Reads an environment variable that is set and not empty.
@@ -102,10 +147,43 @@ test "resolve fills in the home, LOCALAPPDATA and USERPROFILE" {
         try std.testing.expectEqualStrings(case[2], dir);
     }
 
+    // Windows' `~` is USERPROFILE even when a ported shell sets HOME.
+    const profiled = (try InstallPath.resolve(allocator, .windows, &environ, "~\\.config\\acme")).?;
+    defer allocator.free(profiled);
+    try std.testing.expectEqualStrings("C:\\Users\\alice\\.config\\acme", profiled);
+    try environ.put("HOME", "");
+    try std.testing.expectEqual(null, try InstallPath.resolve(allocator, .linux, &environ, "~/.config/acme"));
+    // A trailing separator on the home is not doubled.
+    try environ.put("HOME", "/Users/alice/");
+    const trimmed = (try InstallPath.resolve(allocator, .linux, &environ, "~/.config/acme")).?;
+    defer allocator.free(trimmed);
+    try std.testing.expectEqualStrings("/Users/alice/.config/acme", trimmed);
+
     try environ.put("LOCALAPPDATA", "D:\\Local");
     const local = (try InstallPath.resolve(allocator, .windows, &environ, "%LOCALAPPDATA%\\Programs\\Hello")).?;
     defer allocator.free(local);
     try std.testing.expectEqualStrings("D:\\Local\\Programs\\Hello", local);
+}
+
+test "resolveFrom fills in a home the caller holds" {
+    const allocator = std.testing.allocator;
+    const cases = [_]struct { []const u8, []const u8, []const u8 }{
+        .{ "/home/alice", "~/.config/acme/logs", "/home/alice/.config/acme/logs" },
+        .{ "/home/alice/", "~/.config/acme", "/home/alice/.config/acme" },
+        .{ "C:\\Users\\alice", "~\\.config\\acme", "C:\\Users\\alice\\.config\\acme" },
+        .{ "C:\\Users\\alice", "%USERPROFILE%\\.local\\bin", "C:\\Users\\alice\\.local\\bin" },
+        .{ "C:\\Users\\alice", "%LOCALAPPDATA%\\Acme", "C:\\Users\\alice\\AppData\\Local\\Acme" },
+        .{ "/home/alice", "~acme/bin", "~acme/bin" },
+        // No home: relative, never at the root; a home of `/` is the root.
+        .{ "", "~/.config/acme", ".config/acme" },
+        .{ "", "~", "" },
+        .{ "/", "~/.config/acme", "/.config/acme" },
+    };
+    for (cases) |case| {
+        const dir = try InstallPath.resolveFrom(allocator, case[0], case[1]);
+        defer allocator.free(dir);
+        try std.testing.expectEqualStrings(case[2], dir);
+    }
 }
 
 test "resolve answers null without the home it needs" {
@@ -138,8 +216,23 @@ test "resolve frees what it allocated when an allocation fails" {
             allocator.free(dir);
         }
     };
+    // Resolves under a home the caller holds, likewise.
+    const CheckFrom = struct {
+        const Self = @This();
+
+        /// Resolves `template` under a fixed home.
+        ///
+        /// - `allocator`: The failing allocator.
+        /// - `template`: The directory from the build.
+        /// - Returns: Allocation errors.
+        fn run(allocator: std.mem.Allocator, template: []const u8) !void {
+            allocator.free(try InstallPath.resolveFrom(allocator, "/Users/alice", template));
+        }
+    };
     const allocator = std.testing.allocator;
     try std.testing.checkAllAllocationFailures(allocator, Check.run, .{ .linux, "~/.local/bin" });
     try std.testing.checkAllAllocationFailures(allocator, Check.run, .{ .windows, "%LOCALAPPDATA%\\Acme" });
     try std.testing.checkAllAllocationFailures(allocator, Check.run, .{ .windows, "%USERPROFILE%\\.local\\bin" });
+    try std.testing.checkAllAllocationFailures(allocator, CheckFrom.run, .{"~/.config/acme"});
+    try std.testing.checkAllAllocationFailures(allocator, CheckFrom.run, .{"%LOCALAPPDATA%\\%USERPROFILE%"});
 }

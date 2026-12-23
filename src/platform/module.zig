@@ -1,4 +1,4 @@
-//! Barrel for `src/platform/`: target platforms' SDKs and toolchains, and the app laid out as each platform runs it.
+//! Barrel for `src/platform/`: target platforms' SDKs and toolchains, the app laid out as each platform runs it, and the user's directories.
 
 const std = @import("std");
 
@@ -22,11 +22,17 @@ pub const AppOpens = @import("app.zig").AppOpens;
 pub const Android = @import("android.zig").Android;
 /// An Android ABI and its Zig target.
 pub const AndroidAbi = @import("android_abi.zig").AndroidAbi;
+/// `package.zon`'s fields and the user's directories, as a module the program imports.
+pub const Platform = @import("platform.zig").Platform;
 
 // Other folders, for this folder's files.
 
 /// Generic helpers the extensions share: `File`, `Git`, `RPath`.
 pub const core = @import("../module.zig").core;
+/// Installable packages and `package.zon`: `Package`, `PackageInfo`.
+pub const packaging = @import("../module.zig").packaging;
+/// Where a product installs for one user: `Install`, `InstallLayout`.
+pub const install = @import("../module.zig").install;
 
 test {
     std.testing.refAllDecls(@This());
