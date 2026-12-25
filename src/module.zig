@@ -25,4 +25,11 @@ pub const Tool = @import("tool.zig").Tool;
 
 test {
     std.testing.refAllDecls(@This());
+    std.testing.refAllDecls(core);
+    std.testing.refAllDecls(deps);
+    std.testing.refAllDecls(platform);
+    std.testing.refAllDecls(docs);
+    std.testing.refAllDecls(packaging);
+    std.testing.refAllDecls(install);
+    std.testing.refAllDecls(testing);
 }

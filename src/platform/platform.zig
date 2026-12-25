@@ -1,5 +1,5 @@
 const std = @import("std");
-const mod = @import("module.zig");
+const zigbuildx = @import("../module.zig");
 
 /// One directory `Platform.module` writes: a constant and the function that fills it in.
 const PlatformPath = struct {
@@ -45,12 +45,12 @@ pub const Platform = struct {
     /// - Returns: The module; a `package.zon` problem is its compile error, so only what imports it fails.
     pub fn module(b: *std.Build) *std.Build.Module {
         // SAFETY: loadInfo sets it whenever it returns no problem, the only case that reads it.
-        var info: mod.packaging.PackageInfo = undefined;
-        const problem = mod.packaging.Package.loadInfo(b, &info) catch @panic("OOM");
+        var info: zigbuildx.packaging.PackageInfo = undefined;
+        const problem = zigbuildx.packaging.Package.loadInfo(b, &info) catch @panic("OOM");
         const text = (if (problem) |message| Self.failedSource(b.allocator, message) else Self.source(b.allocator, &info)) catch @panic("OOM");
         const files = b.addWriteFiles();
         // Beside the root file, which imports it by this name.
-        _ = files.add(mod.install.Install.path_file_name, mod.install.Install.path_source);
+        _ = files.add(zigbuildx.install.Install.path_file_name, zigbuildx.install.Install.path_source);
         return b.createModule(.{ .root_source_file = files.add(root_file_name, text) });
     }
 
@@ -59,7 +59,7 @@ pub const Platform = struct {
     /// - `allocator`: Owns the text.
     /// - `info`: `package.zon`, completed and checked.
     /// - Returns: The Zig source; allocation errors.
-    pub fn source(allocator: std.mem.Allocator, info: *const mod.packaging.PackageInfo) ![]u8 {
+    pub fn source(allocator: std.mem.Allocator, info: *const zigbuildx.packaging.PackageInfo) ![]u8 {
         var arena = std.heap.ArenaAllocator.init(allocator);
         defer arena.deinit();
         const scratch = arena.allocator();
@@ -78,7 +78,7 @@ pub const Platform = struct {
             \\const install_path = @import("{f}");
             \\
             \\
-        , .{std.zig.fmtString(mod.install.Install.path_file_name)});
+        , .{std.zig.fmtString(zigbuildx.install.Install.path_file_name)});
         const fields = [_]struct { []const u8, []const u8, []const u8 }{
             .{ "name", "The package's name.", info.name },
             .{ "version", "The package's version.", info.version },
@@ -88,11 +88,11 @@ pub const Platform = struct {
         };
         for (fields) |field| try out.print("/// {s}\npub const {s} = \"{f}\";\n", .{ field[1], field[0], std.zig.fmtString(field[2]) });
 
-        const layout = mod.install.InstallLayout.default.binary;
+        const layout = zigbuildx.install.InstallLayout.default.binary;
         const bin_doc = "Where commands on `PATH` go.";
         const bin: PlatformPath = if (info.paths.bin.len != 0) try Self.homePath(scratch, info, "bin_path", "binPath", bin_doc, info.paths.bin) else .{ .constant = "bin_path", .function = "binPath", .doc = bin_doc, .macos = layout.macos, .windows = layout.windows, .other = layout.linux };
-        const config = if (info.paths.config.len != 0) info.paths.config else mod.packaging.PackagePaths.default_config;
-        const cache = if (info.paths.cache.len != 0) info.paths.cache else mod.packaging.PackagePaths.default_cache;
+        const config = if (info.paths.config.len != 0) info.paths.config else zigbuildx.packaging.PackagePaths.default_config;
+        const cache = if (info.paths.cache.len != 0) info.paths.cache else zigbuildx.packaging.PackagePaths.default_cache;
         const paths = [_]PlatformPath{
             bin,
             try Self.homePath(scratch, info, "config_path", "configPath", "The program's settings and data.", config),
@@ -183,9 +183,9 @@ pub const Platform = struct {
     /// - `doc`: The constant's doc comment.
     /// - `template`: The path, checked by `PackageInfo.problem`.
     /// - Returns: The directory; allocation errors.
-    fn homePath(allocator: std.mem.Allocator, info: *const mod.packaging.PackageInfo, constant: []const u8, function: []const u8, doc: []const u8, template: []const u8) !PlatformPath {
-        const unix = try mod.packaging.PackagePaths.fill(allocator, template, info.product_slug, info.name, false);
-        const windows = try mod.packaging.PackagePaths.fill(allocator, template, info.product_slug, info.name, true);
+    fn homePath(allocator: std.mem.Allocator, info: *const zigbuildx.packaging.PackageInfo, constant: []const u8, function: []const u8, doc: []const u8, template: []const u8) !PlatformPath {
+        const unix = try zigbuildx.packaging.PackagePaths.fill(allocator, template, info.product_slug, info.name, false);
+        const windows = try zigbuildx.packaging.PackagePaths.fill(allocator, template, info.product_slug, info.name, true);
         return .{ .constant = constant, .function = function, .doc = doc, .macos = unix, .windows = windows, .other = unix };
     }
 };
@@ -193,28 +193,33 @@ pub const Platform = struct {
 // -----------------------------------------------------------------------------
 // Unit Tests
 
-/// Reports whether `text` parses as Zig.
-///
-/// - `text`: The source.
-/// - Returns: `true` with no parse error; allocation errors.
-fn testParses(text: []const u8) !bool {
-    const allocator = std.testing.allocator;
-    const terminated = try allocator.dupeSentinel(u8, text, 0);
-    defer allocator.free(terminated);
-    var tree = try std.zig.Ast.parse(allocator, terminated, .{});
-    defer tree.deinit(allocator);
-    return tree.errors.len == 0;
-}
+/// Checks generated source.
+const TestSource = struct {
+    const Self = @This();
+
+    /// Reports whether `text` parses as Zig.
+    ///
+    /// - `text`: The source.
+    /// - Returns: `true` with no parse error; allocation errors.
+    fn parses(text: []const u8) !bool {
+        const allocator = std.testing.allocator;
+        const terminated = try allocator.dupeSentinel(u8, text, 0);
+        defer allocator.free(terminated);
+        var tree = try std.zig.Ast.parse(allocator, terminated, .{});
+        defer tree.deinit(allocator);
+        return tree.errors.len == 0;
+    }
+};
 
 test "source spells package.zon's fields and each directory on each OS" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const given = mod.packaging.PackageInfo{ .name = "hello", .product_name = "Hello", .product_bundle_identifier = "com.example.hello", .product_slug = "shared" };
+    const given = zigbuildx.packaging.PackageInfo{ .name = "hello", .product_name = "Hello", .product_bundle_identifier = "com.example.hello", .product_slug = "shared" };
     const info = try given.withDefaults(allocator, "hello", "1.2.0");
     try std.testing.expectEqual(null, try info.problem(allocator));
     const text = try Platform.source(allocator, &info);
-    try std.testing.expect(try testParses(text));
+    try std.testing.expect(try TestSource.parses(text));
     const wanted = [_][]const u8{
         "pub const name = \"hello\";",
         "pub const version = \"1.2.0\";",
@@ -245,7 +250,7 @@ test "the slug defaults to the package's name" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const given: mod.packaging.PackageInfo = .{};
+    const given: zigbuildx.packaging.PackageInfo = .{};
     const info = try given.withDefaults(allocator, "My_Tool", "0.1.0");
     const text = try Platform.source(allocator, &info);
     try std.testing.expect(std.mem.find(u8, text, "pub const product_slug = \"my-tool\";") != null);
@@ -256,11 +261,11 @@ test "source follows package.zon's paths, tokens filled and spelled for each OS"
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const given = mod.packaging.PackageInfo{ .name = "hello", .product_bundle_identifier = "com.example.Hi", .paths = .{ .bin = "~/tools/bin", .config = "~/etc/{name}/{product_slug}" } };
+    const given = zigbuildx.packaging.PackageInfo{ .name = "hello", .product_bundle_identifier = "com.example.Hi", .paths = .{ .bin = "~/tools/bin", .config = "~/etc/{name}/{product_slug}" } };
     const info = try given.withDefaults(allocator, "hello", "1.2.0");
     try std.testing.expectEqual(null, try info.problem(allocator));
     const text = try Platform.source(allocator, &info);
-    try std.testing.expect(try testParses(text));
+    try std.testing.expect(try TestSource.parses(text));
     const wanted = [_][]const u8{
         "pub const product_slug = \"hi\";",
         "pub const bin_path = switch (builtin.os.tag) {\n    .macos => \"~/tools/bin\",\n    .windows => \"~\\\\tools\\\\bin\",\n    else => \"~/tools/bin\",",
@@ -281,6 +286,6 @@ test "failedSource fails to compile with the problem, escaped" {
     defer arena.deinit();
     const allocator = arena.allocator();
     const text = try Platform.failedSource(allocator, "package.zon: product_slug \"a/b\" must not be . or ..");
-    try std.testing.expect(try testParses(text));
+    try std.testing.expect(try TestSource.parses(text));
     try std.testing.expect(std.mem.find(u8, text, "@compileError(\"package.zon: product_slug \\\"a/b\\\" must not be . or ..\");") != null);
 }

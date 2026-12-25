@@ -1,6 +1,7 @@
 const std = @import("std");
 const log = std.log.scoped(.zigbuildx_vendor);
 const mod = @import("module.zig");
+const zigbuildx = @import("../module.zig");
 const builtin = @import("builtin");
 
 /// One entry of the tree `Vendor` writes into a tarball.
@@ -123,7 +124,7 @@ pub const Vendor = struct {
     pub fn isVendored(allocator: std.mem.Allocator, io: std.Io, root: []const u8) !bool {
         const marker = try std.Io.Dir.path.join(allocator, &.{ root, Self.marker_name });
         defer allocator.free(marker);
-        return mod.core.File.exists(io, marker);
+        return zigbuildx.core.File.exists(io, marker);
     }
 
     /// Writes the consumer's vendored tarball into `out_dir`, or refuses with every problem found.
@@ -136,13 +137,13 @@ pub const Vendor = struct {
         const lock = try std.Io.Dir.cwd().createFile(self.io, try std.Io.Dir.path.join(self.allocator, &.{ self.work, "vendor.lock" }), .{ .lock = .exclusive });
         defer lock.close(self.io);
         if (try Self.isVendored(self.allocator, self.io, self.root)) return self.fail("{s} is a vendored tree already", .{self.root});
-        if (try mod.core.File.exists(self.io, try self.rootPath(mod.Stage.backup_name))) {
+        if (try zigbuildx.core.File.exists(self.io, try self.rootPath(mod.Stage.backup_name))) {
             return self.fail("build.zig.zon is rewritten for a distribution build ({s} holds the original); run zig build dev first", .{mod.Stage.backup_name});
         }
-        if (!try mod.core.File.exists(self.io, try self.rootPath(".git"))) return self.fail("{s} is not a git checkout, so it has no commit to vendor", .{self.root});
-        const source = try mod.core.File.readOptionalZ(self.allocator, self.io, try self.rootPath("build.zig.zon"), .limited(mod.Manifest.max_bytes)) orelse return self.fail("no build.zig.zon in {s}", .{self.root});
+        if (!try zigbuildx.core.File.exists(self.io, try self.rootPath(".git"))) return self.fail("{s} is not a git checkout, so it has no commit to vendor", .{self.root});
+        const source = try zigbuildx.core.File.readOptionalZ(self.allocator, self.io, try self.rootPath("build.zig.zon"), std.Io.Limit.limited(mod.Manifest.max_bytes)) orelse return self.fail("no build.zig.zon in {s}", .{self.root});
         const manifest = mod.Manifest.parse(self.allocator, source) catch return self.fail("cannot parse the build.zig.zon of {s}", .{self.root});
-        const commit = try mod.core.Git.revParse(self.allocator, self.io, self.root, "HEAD") orelse return self.fail("{s} has no commits", .{self.root});
+        const commit = try zigbuildx.core.Git.revParse(self.allocator, self.io, self.root, "HEAD") orelse return self.fail("{s} has no commits", .{self.root});
         const version = if (manifest.version.len > 0) manifest.version else "0.0.0";
         // They name a directory that is deleted and recreated: a `/` or `..` would point it elsewhere.
         if (!Self.isPlainName(manifest.name) or !Self.isPlainName(version)) return self.fail("cannot name a tarball from .name \"{s}\" and .version \"{s}\"", .{ manifest.name, version });
@@ -165,7 +166,7 @@ pub const Vendor = struct {
         try self.fetchAll(export_dir);
         try self.mark(export_dir, manifest, commit, &stage);
         if (self.prove) try self.proveBuild(export_dir);
-        try self.writeTarball(export_dir, top, try mod.core.Git.commitTime(self.allocator, self.io, self.root));
+        try self.writeTarball(export_dir, top, try zigbuildx.core.Git.commitTime(self.allocator, self.io, self.root));
         try std.Io.Dir.cwd().deleteTree(self.io, export_dir);
     }
 
@@ -201,7 +202,7 @@ pub const Vendor = struct {
     /// - `stage`: The finished stage, whose siblings the marker lists.
     /// - Returns: IO errors.
     fn mark(self: *const Self, export_dir: []const u8, manifest: mod.Manifest, commit: []const u8, stage: *const mod.Stage) !void {
-        var text: std.Io.Writer.Allocating = .init(self.allocator);
+        var text = std.Io.Writer.Allocating.init(self.allocator);
         const writer = &text.writer;
         try writer.print(".{{\n    .zig = \"{f}\",\n", .{std.zig.fmtString(builtin.zig_version_string)});
         if (self.zigbuildx) |name| for (manifest.entries) |entry| {
@@ -287,7 +288,7 @@ pub const Vendor = struct {
             const window = try self.allocator.alloc(u8, std.compress.flate.max_window_len);
             // Large: its match tables do not belong on the stack.
             const compress = try self.allocator.create(std.compress.flate.Compress);
-            compress.* = try .init(&file_writer.interface, window, .gzip, .default);
+            compress.* = try std.compress.flate.Compress.init(&file_writer.interface, window, .gzip, .default);
             var tar: std.tar.Writer = .{ .underlying_writer = &compress.writer };
             try tar.writeDir(top, .{ .mode = Self.executable_mode, .mtime = mtime });
             tar.prefix = top;
@@ -383,75 +384,80 @@ pub const Vendor = struct {
 // -----------------------------------------------------------------------------
 // Unit Tests
 
-/// Makes `tree`'s consumer a committed Zig package and git checkout declaring `dependencies`, with siblings cloned beside it.
-///
-/// - `tree`: The fixture.
-/// - `dependencies`: The body of its `.dependencies`.
-/// - `build_zig`: Its `build.zig`.
-/// - `siblings`: The upstreams to clone at `<tmp>/<name>`.
-/// - Returns: IO and spawn errors.
-fn testConsumer(tree: *mod.testing.TestTree, dependencies: []const u8, build_zig: []const u8, siblings: []const []const u8) !void {
-    for (siblings) |name| try tree.run(&.{ "git", "clone", "--quiet", try tree.path(try tree.allocator().print("origin/{s}", .{name})), try tree.path(name) });
-    const dir = try tree.path("consumer");
-    try tree.run(&.{ "git", "init", "--quiet", "--initial-branch=main", dir });
-    // A whole manifest, as `zig build` needs: the fingerprint's checksum is the name's.
-    const fingerprint = (@as(u64, std.hash.Crc32.hash("consumer")) << 32) | 1;
-    try tree.write("consumer/build.zig.zon", try tree.allocator().print(".{{ .name = .consumer, .version = \"1.2.3\", .fingerprint = 0x{x}, .dependencies = .{{ {s} }}, .paths = .{{\"\"}} }}\n", .{ fingerprint, dependencies }));
-    try tree.write("consumer/build.zig", build_zig);
-    try tree.write("consumer/.gitignore", "deps/\n.zig-cache/\n");
-    try tree.commit(dir, "one");
-}
+/// Vendor runs of a scratch consumer, and what they write.
+const TestVendor = struct {
+    const Self = @This();
 
-/// Creates a vendor run of `tree`'s consumer into `<tmp>/out`, its `zig` children on scratch caches, or skips without the `zig` executable.
-///
-/// - `tree`: The fixture.
-/// - Returns: The run, not started, its proof off; `error.SkipZigTest` when the build did not pass `ZIGBUILDX_ZIG`.
-fn testVendor(tree: *mod.testing.TestTree) !Vendor {
-    var run = try Vendor.init(tree.allocator(), tree.io, try tree.path("consumer"), try tree.zig(), try tree.path("out"), try tree.zigEnviron());
-    // The same one: tests run one at a time, and the proof only empties its packages, which the next fetch puts back.
-    run.proof_cache = try tree.globalCache();
-    run.prove = false;
-    return run;
-}
+    /// Makes `tree`'s consumer a committed Zig package and git checkout declaring `dependencies`, with siblings cloned beside it.
+    ///
+    /// - `tree`: The fixture.
+    /// - `dependencies`: The body of its `.dependencies`.
+    /// - `build_zig`: Its `build.zig`.
+    /// - `siblings`: The upstreams to clone at `<tmp>/<name>`.
+    /// - Returns: IO and spawn errors.
+    fn consumer(tree: *zigbuildx.testing.TestTree, dependencies: []const u8, build_zig: []const u8, siblings: []const []const u8) !void {
+        for (siblings) |name| try tree.run(&.{ "git", "clone", "--quiet", try tree.path(try tree.allocator().print("origin/{s}", .{name})), try tree.path(name) });
+        const dir = try tree.path("consumer");
+        try tree.run(&.{ "git", "init", "--quiet", "--initial-branch=main", dir });
+        // A whole manifest, as `zig build` needs: the fingerprint's checksum is the name's.
+        const fingerprint = (@as(u64, std.hash.Crc32.hash("consumer")) << 32) | 1;
+        try tree.write("consumer/build.zig.zon", try tree.allocator().print(".{{ .name = .consumer, .version = \"1.2.3\", .fingerprint = 0x{x}, .dependencies = .{{ {s} }}, .paths = .{{\"\"}} }}\n", .{ fingerprint, dependencies }));
+        try tree.write("consumer/build.zig", build_zig);
+        try tree.write("consumer/.gitignore", "deps/\n.zig-cache/\n");
+        try tree.commit(dir, "one");
+    }
 
-/// Runs a vendor run that must fail, and returns its problem.
-///
-/// - `run`: The run.
-/// - Returns: The message; `error.TestUnexpectedResult` when it succeeds.
-fn vendorFails(run: *Vendor) ![]const u8 {
-    run.run() catch |err| {
-        try std.testing.expectEqual(error.DepsFailed, err);
-        return run.problem;
-    };
-    return error.TestUnexpectedResult;
-}
+    /// Creates a vendor run of `tree`'s consumer into `<tmp>/out`, its `zig` children on scratch caches, or skips without the `zig` executable.
+    ///
+    /// - `tree`: The fixture.
+    /// - Returns: The run, not started, its proof off; `error.SkipZigTest` when the build did not pass `ZIGBUILDX_ZIG`.
+    fn init(tree: *zigbuildx.testing.TestTree) !Vendor {
+        var run = try Vendor.init(tree.allocator(), tree.io, try tree.path("consumer"), try tree.zig(), try tree.path("out"), try tree.zigEnviron());
+        // The same one: tests run one at a time, and the proof only empties its packages, which the next fetch puts back.
+        run.proof_cache = try tree.globalCache();
+        run.prove = false;
+        return run;
+    }
 
-/// Unpacks the tarball at `tarball` into `<tmp>/<sub>`.
-///
-/// - `tree`: The fixture.
-/// - `tarball`: The `.tar.gz`.
-/// - `sub`: The directory, relative to the scratch root.
-/// - Returns: IO, gzip and tar errors.
-fn extract(tree: *mod.testing.TestTree, tarball: []const u8, sub: []const u8) !void {
-    try tree.tmp.dir.createDirPath(tree.io, sub);
-    var out = try tree.tmp.dir.openDir(tree.io, sub, .{});
-    defer out.close(tree.io);
-    var file = try std.Io.Dir.cwd().openFile(tree.io, tarball, .{});
-    defer file.close(tree.io);
-    var file_buffer: [16 * 1024]u8 = undefined;
-    var reader = file.reader(tree.io, &file_buffer);
-    const window = try tree.allocator().alloc(u8, std.compress.flate.max_window_len);
-    var decompress: std.compress.flate.Decompress = .init(&reader.interface, .gzip, window);
-    try std.tar.extract(tree.io, out, &decompress.reader, .{});
-}
+    /// Runs a vendor run that must fail, and returns its problem.
+    ///
+    /// - `run`: The run.
+    /// - Returns: The message; `error.TestUnexpectedResult` when it succeeds.
+    fn fails(run: *Vendor) ![]const u8 {
+        run.run() catch |err| {
+            try std.testing.expectEqual(error.DepsFailed, err);
+            return run.problem;
+        };
+        return error.TestUnexpectedResult;
+    }
+
+    /// Unpacks the tarball at `tarball` into `<tmp>/<sub>`.
+    ///
+    /// - `tree`: The fixture.
+    /// - `tarball`: The `.tar.gz`.
+    /// - `sub`: The directory, relative to the scratch root.
+    /// - Returns: IO, gzip and tar errors.
+    fn extract(tree: *zigbuildx.testing.TestTree, tarball: []const u8, sub: []const u8) !void {
+        try tree.tmp.dir.createDirPath(tree.io, sub);
+        var out = try tree.tmp.dir.openDir(tree.io, sub, .{});
+        defer out.close(tree.io);
+        var file = try std.Io.Dir.cwd().openFile(tree.io, tarball, .{});
+        defer file.close(tree.io);
+        var file_buffer: [16 * 1024]u8 = undefined;
+        var reader = file.reader(tree.io, &file_buffer);
+        const window = try tree.allocator().alloc(u8, std.compress.flate.max_window_len);
+        var decompress = std.compress.flate.Decompress.init(&reader.interface, .gzip, window);
+        try std.tar.extract(tree.io, out, &decompress.reader, .{});
+    }
+};
 
 test "vendor writes the root, its inside checkouts and its siblings at their HEADs, the same bytes every run" {
-    var tree = try mod.testing.TestTree.init();
+    var tree = try zigbuildx.testing.TestTree.init();
     defer tree.deinit();
     try tree.upstream("leaf", "");
     try tree.upstream("mid", ".leaf = .{ .path = \"../leaf\" },");
     try tree.upstream("inner", "");
-    try testConsumer(&tree, try std.mem.concat(tree.allocator(), u8, &.{ try tree.siblingWith("mid", ".branch = \"main\","), ".inner = .{ .path = \"deps/inner\" }," }), "pub fn build(_: *@import(\"std\").Build) void {}\n", &.{ "mid", "leaf" });
+    try TestVendor.consumer(&tree, try std.mem.concat(tree.allocator(), u8, &.{ try tree.siblingWith("mid", ".branch = \"main\","), ".inner = .{ .path = \"deps/inner\" }," }), "pub fn build(_: *@import(\"std\").Build) void {}\n", &.{ "mid", "leaf" });
     try tree.run(&.{ "git", "clone", "--quiet", try tree.path("origin/inner"), try tree.path("consumer/deps/inner") });
     // A commit of `leaf`'s own, on no remote: what was built is what ships.
     try tree.commit(try tree.path("leaf"), "two");
@@ -459,14 +465,14 @@ test "vendor writes the root, its inside checkouts and its siblings at their HEA
     try tree.write("consumer/untracked", "x");
     try tree.write("mid/untracked", "x");
 
-    var run = try testVendor(&tree);
+    var run = try TestVendor.init(&tree);
     try run.run();
     const head = try tree.rev("consumer", "HEAD");
     const top = try tree.allocator().print("consumer-1.2.3-{s}", .{head[0..Vendor.commit_digits]});
     try std.testing.expectEqualStrings(try tree.allocator().print("{s}.tar.gz", .{top}), std.Io.Dir.path.basename(run.tarball));
     const bytes = try std.Io.Dir.cwd().readFileAlloc(tree.io, run.tarball, tree.allocator(), .unlimited);
 
-    try extract(&tree, run.tarball, "unpacked");
+    try TestVendor.extract(&tree, run.tarball, "unpacked");
     const unpacked = try tree.allocator().print("unpacked/{s}", .{top});
     try std.testing.expect(try Vendor.isVendored(tree.allocator(), tree.io, try tree.path(unpacked)));
     const marker = try tree.read(try tree.allocator().print("{s}/{s}", .{ unpacked, Vendor.marker_name }));
@@ -494,27 +500,27 @@ test "vendor writes the root, its inside checkouts and its siblings at their HEA
     try std.testing.expect(leaf_found);
 
     // A second run writes the same bytes; a vendored tree is refused.
-    var again = try testVendor(&tree);
+    var again = try TestVendor.init(&tree);
     try again.run();
     try std.testing.expectEqualSlices(u8, bytes, try std.Io.Dir.cwd().readFileAlloc(tree.io, again.tarball, tree.allocator(), .unlimited));
-    var nested = try testVendor(&tree);
+    var nested = try TestVendor.init(&tree);
     nested.root = try tree.path(unpacked);
-    try std.testing.expect(std.mem.find(u8, try vendorFails(&nested), "vendored tree already") != null);
+    try std.testing.expect(std.mem.find(u8, try TestVendor.fails(&nested), "vendored tree already") != null);
 }
 
 test "vendor refuses tracked changes and siblings off their refs, listing them all, and writes nothing" {
-    var tree = try mod.testing.TestTree.init();
+    var tree = try zigbuildx.testing.TestTree.init();
     defer tree.deinit();
     try tree.upstream("onbranch", "");
     try tree.upstream("ontag", "");
-    try testConsumer(&tree, try std.mem.concat(tree.allocator(), u8, &.{ try tree.siblingWith("onbranch", ".branch = \"main\","), try tree.siblingWith("ontag", ".tag = \"v1\",") }), "", &.{ "onbranch", "ontag" });
+    try TestVendor.consumer(&tree, try std.mem.concat(tree.allocator(), u8, &.{ try tree.siblingWith("onbranch", ".branch = \"main\","), try tree.siblingWith("ontag", ".tag = \"v1\",") }), "", &.{ "onbranch", "ontag" });
     try tree.write("consumer/build.zig", "// changed\n");
     try tree.run(&.{ "git", "-C", try tree.path("onbranch"), "checkout", "--quiet", "-b", "other" });
     try tree.commit(try tree.path("ontag"), "two");
     try tree.write("ontag/one", "changed");
 
-    var run = try testVendor(&tree);
-    const problem = try vendorFails(&run);
+    var run = try TestVendor.init(&tree);
+    const problem = try TestVendor.fails(&run);
     try std.testing.expect(std.mem.find(u8, problem, "consumer has uncommitted changes") != null);
     try std.testing.expect(std.mem.find(u8, problem, "onbranch is on other, but consumer declares .branch = \"main\"") != null);
     try std.testing.expect(std.mem.find(u8, problem, "ontag has uncommitted changes") != null);
@@ -526,33 +532,33 @@ test "vendor refuses tracked changes and siblings off their refs, listing them a
     try tree.run(&.{ "git", "-C", try tree.path("onbranch"), "checkout", "--quiet", "--detach", "main" });
     try tree.run(&.{ "git", "-C", try tree.path("ontag"), "checkout", "--quiet", "--", "one" });
     try tree.run(&.{ "git", "-C", try tree.path("ontag"), "checkout", "--quiet", "--detach", "v1" });
-    var detached = try testVendor(&tree);
-    const only = try vendorFails(&detached);
+    var detached = try TestVendor.init(&tree);
+    const only = try TestVendor.fails(&detached);
     try std.testing.expect(std.mem.find(u8, only, "onbranch is detached") != null);
     try std.testing.expect(std.mem.find(u8, only, "ontag") == null);
 
     // A manifest a distribution build rewrote is refused before anything else.
     try tree.write(try tree.allocator().print("consumer/{s}", .{mod.Stage.backup_name}), "");
-    var rewritten = try testVendor(&tree);
-    try std.testing.expect(std.mem.find(u8, try vendorFails(&rewritten), "zig build dev") != null);
+    var rewritten = try TestVendor.init(&tree);
+    try std.testing.expect(std.mem.find(u8, try TestVendor.fails(&rewritten), "zig build dev") != null);
 }
 
 test "vendor proves the export builds with no packages but its own, and writes nothing when it does not" {
-    var tree = try mod.testing.TestTree.init();
+    var tree = try zigbuildx.testing.TestTree.init();
     defer tree.deinit();
     try tree.upstream("lib", "");
     // Zig resolves every eager dependency before build() runs, so `lib` must be in `zig-pkg/` whether or not build() asks for it.
-    try testConsumer(&tree, try tree.sibling("lib"), "pub fn build(_: *@import(\"std\").Build) void {}\n", &.{"lib"});
+    try TestVendor.consumer(&tree, try tree.sibling("lib"), "pub fn build(_: *@import(\"std\").Build) void {}\n", &.{"lib"});
     try tree.write("consumer/build.zig", "pub fn build(b: *@import(\"std\").Build) void { _ = b.dependency(\"missing\", .{}); }\n");
     try tree.commit(try tree.path("consumer"), "broken");
-    var broken = try testVendor(&tree);
+    var broken = try TestVendor.init(&tree);
     broken.prove = true;
-    try std.testing.expect(std.mem.find(u8, try vendorFails(&broken), "does not build on its own") != null);
+    try std.testing.expect(std.mem.find(u8, try TestVendor.fails(&broken), "does not build on its own") != null);
     try std.testing.expectError(error.FileNotFound, tree.tmp.dir.access(tree.io, "out", .{}));
 
     try tree.write("consumer/build.zig", "pub fn build(_: *@import(\"std\").Build) void {}\n");
     try tree.commit(try tree.path("consumer"), "fixed");
-    var run = try testVendor(&tree);
+    var run = try TestVendor.init(&tree);
     run.prove = true;
     try run.run();
     try std.Io.Dir.cwd().access(tree.io, run.tarball, .{});
@@ -570,78 +576,83 @@ const Outcome = struct {
     output: []const u8,
 };
 
-/// Runs `argv` in `<tmp>/<sub>` with `environ_map`.
-///
-/// - `tree`: The fixture.
-/// - `sub`: The working directory, relative to the scratch root.
-/// - `argv`: The command.
-/// - `environ_map`: The child's environment.
-/// - Returns: What it did; spawn errors.
-fn runIn(tree: *mod.testing.TestTree, sub: []const u8, argv: []const []const u8, environ_map: *const std.process.Environ.Map) !Outcome {
-    const result = try std.process.run(tree.allocator(), tree.io, .{ .argv = argv, .cwd = .{ .path = try tree.path(sub) }, .environ_map = environ_map });
-    const ok = switch (result.term) {
-        .exited => |code| code == 0,
-        else => false,
-    };
-    return .{ .ok = ok, .output = try std.mem.concat(tree.allocator(), u8, &.{ result.stderr, result.stdout }) };
-}
+/// The end-to-end test's packages and its real `zig build` runs.
+const TestEndToEnd = struct {
+    const Self = @This();
 
-/// Writes Zig package `name` at `<tmp>/<sub>`, a git checkout on `main` with nothing committed yet.
-///
-/// - `tree`: The fixture.
-/// - `sub`: Where it goes, relative to the scratch root.
-/// - `name`: The package's name.
-/// - `dependencies`: The body of its `.dependencies`.
-/// - `build_zig`: Its `build.zig`.
-/// - `source`: Its `<name>.zig`.
-/// - Returns: IO and spawn errors.
-fn endToEndPackage(tree: *mod.testing.TestTree, sub: []const u8, name: []const u8, dependencies: []const u8, build_zig: []const u8, source: []const u8) !void {
-    const allocator = tree.allocator();
-    try tree.run(&.{ "git", "init", "--quiet", "--initial-branch=main", try tree.path(sub) });
-    // The fingerprint's checksum is the name's, as `zig build` checks it.
-    const fingerprint = (@as(u64, std.hash.Crc32.hash(name)) << 32) | 1;
-    try tree.write(try allocator.print("{s}/build.zig.zon", .{sub}), try allocator.print(".{{ .name = .{s}, .version = \"0.1.0\", .fingerprint = 0x{x}, .minimum_zig_version = \"0.17.0\", .dependencies = .{{ {s} }}, .paths = .{{\"\"}} }}\n", .{ name, fingerprint, dependencies }));
-    try tree.write(try allocator.print("{s}/build.zig", .{sub}), build_zig);
-    try tree.write(try allocator.print("{s}/{s}.zig", .{ sub, name }), source);
-    try tree.write(try allocator.print("{s}/.gitignore", .{sub}), ".zig-cache/\nzig-out/\nzig-pkg/\n");
-}
-
-/// Runs `zig build <args>` in `<tmp>/app` until it stops asking for a re-run, as `cloneMissing` does after cloning.
-///
-/// - `tree`: The fixture.
-/// - `zig`: The `zig` executable.
-/// - `environ_map`: The child's environment.
-/// - Returns: The last run's outcome; spawn errors.
-fn buildApp(tree: *mod.testing.TestTree, zig: []const u8, environ_map: *const std.process.Environ.Map) !Outcome {
-    var outcome = try runIn(tree, "app", &.{ zig, "build" }, environ_map);
-    var runs: usize = 1;
-    while (!outcome.ok and runs < app_build_runs and std.mem.find(u8, outcome.output, "re-run zig build") != null) : (runs += 1) {
-        outcome = try runIn(tree, "app", &.{ zig, "build" }, environ_map);
+    /// Runs `argv` in `<tmp>/<sub>` with `environ_map`.
+    ///
+    /// - `tree`: The fixture.
+    /// - `sub`: The working directory, relative to the scratch root.
+    /// - `argv`: The command.
+    /// - `environ_map`: The child's environment.
+    /// - Returns: What it did; spawn errors.
+    fn runIn(tree: *zigbuildx.testing.TestTree, sub: []const u8, argv: []const []const u8, environ_map: *const std.process.Environ.Map) !Outcome {
+        const result = try std.process.run(tree.allocator(), tree.io, .{ .argv = argv, .cwd = .{ .path = try tree.path(sub) }, .environ_map = environ_map });
+        const ok = switch (result.term) {
+            .exited => |code| code == 0,
+            else => false,
+        };
+        return .{ .ok = ok, .output = try std.mem.concat(tree.allocator(), u8, &.{ result.stderr, result.stdout }) };
     }
-    return outcome;
-}
 
-/// Expects `zig build vendor` in `<tmp>/app` to fail with a message containing `message`.
-///
-/// - `tree`: The fixture.
-/// - `zig`: The `zig` executable.
-/// - `environ_map`: The child's environment.
-/// - `message`: Part of the refusal.
-/// - Returns: `error.TestUnexpectedResult` when it succeeds or says something else; spawn errors.
-fn expectVendorRefused(tree: *mod.testing.TestTree, zig: []const u8, environ_map: *const std.process.Environ.Map, message: []const u8) !void {
-    const outcome = try runIn(tree, "app", &.{ zig, "build", "vendor" }, environ_map);
-    try std.testing.expect(!outcome.ok);
-    if (std.mem.find(u8, outcome.output, message) == null) {
-        log.warn("expected \"{s}\" in:\n{s}", .{ message, outcome.output });
-        return error.TestUnexpectedResult;
+    /// Writes Zig package `name` at `<tmp>/<sub>`, a git checkout on `main` with nothing committed yet.
+    ///
+    /// - `tree`: The fixture.
+    /// - `sub`: Where it goes, relative to the scratch root.
+    /// - `name`: The package's name.
+    /// - `dependencies`: The body of its `.dependencies`.
+    /// - `build_zig`: Its `build.zig`.
+    /// - `source`: Its `<name>.zig`.
+    /// - Returns: IO and spawn errors.
+    fn package(tree: *zigbuildx.testing.TestTree, sub: []const u8, name: []const u8, dependencies: []const u8, build_zig: []const u8, source: []const u8) !void {
+        const allocator = tree.allocator();
+        try tree.run(&.{ "git", "init", "--quiet", "--initial-branch=main", try tree.path(sub) });
+        // The fingerprint's checksum is the name's, as `zig build` checks it.
+        const fingerprint = (@as(u64, std.hash.Crc32.hash(name)) << 32) | 1;
+        try tree.write(try allocator.print("{s}/build.zig.zon", .{sub}), try allocator.print(".{{ .name = .{s}, .version = \"0.1.0\", .fingerprint = 0x{x}, .minimum_zig_version = \"0.17.0\", .dependencies = .{{ {s} }}, .paths = .{{\"\"}} }}\n", .{ name, fingerprint, dependencies }));
+        try tree.write(try allocator.print("{s}/build.zig", .{sub}), build_zig);
+        try tree.write(try allocator.print("{s}/{s}.zig", .{ sub, name }), source);
+        try tree.write(try allocator.print("{s}/.gitignore", .{sub}), ".zig-cache/\nzig-out/\nzig-pkg/\n");
     }
-}
+
+    /// Runs `zig build <args>` in `<tmp>/app` until it stops asking for a re-run, as `cloneMissing` does after cloning.
+    ///
+    /// - `tree`: The fixture.
+    /// - `zig`: The `zig` executable.
+    /// - `environ_map`: The child's environment.
+    /// - Returns: The last run's outcome; spawn errors.
+    fn buildApp(tree: *zigbuildx.testing.TestTree, zig: []const u8, environ_map: *const std.process.Environ.Map) !Outcome {
+        var outcome = try Self.runIn(tree, "app", &.{ zig, "build" }, environ_map);
+        var runs: usize = 1;
+        while (!outcome.ok and runs < app_build_runs and std.mem.find(u8, outcome.output, "re-run zig build") != null) : (runs += 1) {
+            outcome = try Self.runIn(tree, "app", &.{ zig, "build" }, environ_map);
+        }
+        return outcome;
+    }
+
+    /// Expects `zig build vendor` in `<tmp>/app` to fail with a message containing `message`.
+    ///
+    /// - `tree`: The fixture.
+    /// - `zig`: The `zig` executable.
+    /// - `environ_map`: The child's environment.
+    /// - `message`: Part of the refusal.
+    /// - Returns: `error.TestUnexpectedResult` when it succeeds or says something else; spawn errors.
+    fn expectRefused(tree: *zigbuildx.testing.TestTree, zig: []const u8, environ_map: *const std.process.Environ.Map, message: []const u8) !void {
+        const outcome = try Self.runIn(tree, "app", &.{ zig, "build", "vendor" }, environ_map);
+        try std.testing.expect(!outcome.ok);
+        if (std.mem.find(u8, outcome.output, message) == null) {
+            log.warn("expected \"{s}\" in:\n{s}", .{ message, outcome.output });
+            return error.TestUnexpectedResult;
+        }
+    }
+};
 
 // `make vendor` runs this one. It builds and vendors a whole consumer through
 // real `zig build` runs, which takes a minute or more, so it skips unless
 // `-Dvendor-check` sets ZIGBUILDX_VENDOR_CHECK to 1.
 test "vendor end to end: a consumer's tarball builds with every remote gone and no packages but its own" {
-    var tree = try mod.testing.TestTree.init();
+    var tree = try zigbuildx.testing.TestTree.init();
     defer tree.deinit();
     const allocator = tree.allocator();
     const enabled = std.testing.environ.getAlloc(allocator, "ZIGBUILDX_VENDOR_CHECK") catch return error.SkipZigTest;
@@ -652,9 +663,9 @@ test "vendor end to end: a consumer's tarball builds with every remote gone and 
     const exe = if (builtin.os.tag == .windows) "app.exe" else "app";
 
     // `../a` (`.branch = "main"`) depends on `../b`; everything comes from `origin/`, which goes away later.
-    try endToEndPackage(&tree, "origin/b", "b", "", "pub fn build(b: *@import(\"std\").Build) void {\n    _ = b.addModule(\"b\", .{ .root_source_file = b.path(\"b.zig\") });\n}\n", "pub const value = 2;\n");
+    try TestEndToEnd.package(&tree, "origin/b", "b", "", "pub fn build(b: *@import(\"std\").Build) void {\n    _ = b.addModule(\"b\", .{ .root_source_file = b.path(\"b.zig\") });\n}\n", "pub const value = 2;\n");
     try tree.commit(try tree.path("origin/b"), "one");
-    try endToEndPackage(&tree, "origin/a", "a", try allocator.print(".b = .{{ .path = \"../b\", .clone = \"{s}\" }},", .{try tree.path("origin/b")}),
+    try TestEndToEnd.package(&tree, "origin/a", "a", try allocator.print(".b = .{{ .path = \"../b\", .clone = \"{s}\" }},", .{try tree.path("origin/b")}),
         \\pub fn build(b: *@import("std").Build) void {
         \\    const module = b.addModule("a", .{ .root_source_file = b.path("a.zig") });
         \\    module.addImport("b", b.dependency("b", .{}).module("b"));
@@ -663,14 +674,14 @@ test "vendor end to end: a consumer's tarball builds with every remote gone and 
     , "pub const value = @import(\"b\").value + 1;\n");
     try tree.commit(try tree.path("origin/a"), "one");
     // A lazy `.url` dependency, fetched from a local directory.
-    try endToEndPackage(&tree, "origin/lazy", "lazy", "", "pub fn build(b: *@import(\"std\").Build) void {\n    _ = b.addModule(\"lazy\", .{ .root_source_file = b.path(\"lazy.zig\") });\n}\n", "pub const value = 7;\n");
+    try TestEndToEnd.package(&tree, "origin/lazy", "lazy", "", "pub fn build(b: *@import(\"std\").Build) void {\n    _ = b.addModule(\"lazy\", .{ .root_source_file = b.path(\"lazy.zig\") });\n}\n", "pub const value = 7;\n");
     // This zigbuildx, from a copy of its `.paths`, as the working tree has it.
-    const zigbuildx = try tree.path("origin/zigbuildx");
-    try std.Io.Dir.cwd().createDirPath(tree.io, zigbuildx);
-    inline for (.{ "build.zig", "build.zig.zon" }) |name| try std.Io.Dir.cwd().copyFile(name, std.Io.Dir.cwd(), try std.Io.Dir.path.join(allocator, &.{ zigbuildx, name }), tree.io, .{});
-    try mod.core.File.copyTree(allocator, tree.io, "src", try std.Io.Dir.path.join(allocator, &.{ zigbuildx, "src" }), &.{});
+    const zigbuildx_dir = try tree.path("origin/zigbuildx");
+    try std.Io.Dir.cwd().createDirPath(tree.io, zigbuildx_dir);
+    inline for (.{ "build.zig", "build.zig.zon" }) |name| try std.Io.Dir.cwd().copyFile(name, std.Io.Dir.cwd(), try std.Io.Dir.path.join(allocator, &.{ zigbuildx_dir, name }), tree.io, .{});
+    try zigbuildx.core.File.copyTree(allocator, tree.io, "src", try std.Io.Dir.path.join(allocator, &.{ zigbuildx_dir, "src" }), &.{});
 
-    try endToEndPackage(&tree, "origin/app", "app", try allocator.print(".a = .{{ .path = \"../a\", .clone = \"{s}\", .branch = \"main\" }},", .{try tree.path("origin/a")}),
+    try TestEndToEnd.package(&tree, "origin/app", "app", try allocator.print(".a = .{{ .path = \"../a\", .clone = \"{s}\", .branch = \"main\" }},", .{try tree.path("origin/a")}),
         \\const std = @import("std");
         \\const zigbuildx = @import("zigbuildx");
         \\
@@ -688,8 +699,8 @@ test "vendor end to end: a consumer's tarball builds with every remote gone and 
         \\}
         \\
     );
-    try std.testing.expect((try runIn(&tree, "origin/app", &.{ zig, "fetch", "--save=zigbuildx", zigbuildx }, environ_map)).ok);
-    try std.testing.expect((try runIn(&tree, "origin/app", &.{ zig, "fetch", "--save=lazy", try tree.path("origin/lazy") }, environ_map)).ok);
+    try std.testing.expect((try TestEndToEnd.runIn(&tree, "origin/app", &.{ zig, "fetch", "--save=zigbuildx", zigbuildx_dir }, environ_map)).ok);
+    try std.testing.expect((try TestEndToEnd.runIn(&tree, "origin/app", &.{ zig, "fetch", "--save=lazy", try tree.path("origin/lazy") }, environ_map)).ok);
     const manifest = try tree.read("origin/app/build.zig.zon");
     try tree.write("origin/app/build.zig.zon", try std.mem.replaceOwned(u8, allocator, manifest, ".lazy = .{", ".lazy = .{ .lazy = true,"));
     try tree.commit(try tree.path("origin/app"), "one");
@@ -697,12 +708,12 @@ test "vendor end to end: a consumer's tarball builds with every remote gone and 
     try tree.run(&.{ "git", "clone", "--quiet", try tree.path("origin/app"), try tree.path("app") });
 
     // Develop mode clones `../a` and `../b` beside `app`.
-    const develop = try buildApp(&tree, zig, environ_map);
+    const develop = try TestEndToEnd.buildApp(&tree, zig, environ_map);
     if (!develop.ok) std.debug.print("{s}\n", .{develop.output});
     try std.testing.expect(develop.ok);
     try tree.tmp.dir.access(tree.io, "a/.git", .{});
     try tree.tmp.dir.access(tree.io, "b/.git", .{});
-    const built = try runIn(&tree, "app", &.{try tree.path(try allocator.print("app/zig-out/bin/{s}", .{exe}))}, environ_map);
+    const built = try TestEndToEnd.runIn(&tree, "app", &.{try tree.path(try allocator.print("app/zig-out/bin/{s}", .{exe}))}, environ_map);
     try std.testing.expect(std.mem.find(u8, built.output, "a=3 lazy=7") != null);
 
     // A commit of `../b`'s own, on no remote: what was built is what ships.
@@ -712,16 +723,16 @@ test "vendor end to end: a consumer's tarball builds with every remote gone and 
     // Refusals, through the `vendor` step itself.
     const a_dir = try tree.path("a");
     try tree.write("a/a.zig", "// changed\n");
-    try expectVendorRefused(&tree, zig, environ_map, "../a has uncommitted changes to tracked files");
+    try TestEndToEnd.expectRefused(&tree, zig, environ_map, "../a has uncommitted changes to tracked files");
     try tree.run(&.{ "git", "-C", a_dir, "checkout", "--quiet", "--", "a.zig" });
     try tree.run(&.{ "git", "-C", a_dir, "checkout", "--quiet", "-b", "other" });
-    try expectVendorRefused(&tree, zig, environ_map, "../a is on other, but app declares .branch = \"main\"");
+    try TestEndToEnd.expectRefused(&tree, zig, environ_map, "../a is on other, but app declares .branch = \"main\"");
     try tree.run(&.{ "git", "-C", a_dir, "checkout", "--quiet", "--detach", "main" });
-    try expectVendorRefused(&tree, zig, environ_map, "../a is detached");
+    try TestEndToEnd.expectRefused(&tree, zig, environ_map, "../a is detached");
     try tree.run(&.{ "git", "-C", a_dir, "checkout", "--quiet", "main" });
     try tree.write("a/untracked-file", "not committed");
 
-    const vendored = try runIn(&tree, "app", &.{ zig, "build", "vendor" }, environ_map);
+    const vendored = try TestEndToEnd.runIn(&tree, "app", &.{ zig, "build", "vendor" }, environ_map);
     if (!vendored.ok) std.debug.print("{s}\n", .{vendored.output});
     try std.testing.expect(vendored.ok);
     try std.testing.expect(std.mem.find(u8, vendored.output, "../b is at") != null);
@@ -731,7 +742,7 @@ test "vendor end to end: a consumer's tarball builds with every remote gone and 
 
     // Every remote, the lazy package and this zigbuildx's copy go away.
     try std.Io.Dir.cwd().rename(try tree.path("origin"), std.Io.Dir.cwd(), try tree.path("gone"), tree.io);
-    try extract(&tree, tarball, "unpacked");
+    try TestVendor.extract(&tree, tarball, "unpacked");
     const unpacked = try allocator.print("unpacked/{s}", .{top});
     var dir = try tree.tmp.dir.openDir(tree.io, unpacked, .{ .iterate = true });
     defer dir.close(tree.io);
@@ -745,16 +756,16 @@ test "vendor end to end: a consumer's tarball builds with every remote gone and 
     // Built with no packages but its own: `p/` is emptied first and must stay empty.
     const packages = try std.Io.Dir.path.join(allocator, &.{ global_cache, "p" });
     try std.Io.Dir.cwd().deleteTree(tree.io, packages);
-    const offline = try runIn(&tree, unpacked, &.{ zig, "build" }, environ_map);
+    const offline = try TestEndToEnd.runIn(&tree, unpacked, &.{ zig, "build" }, environ_map);
     if (!offline.ok) std.debug.print("{s}\n", .{offline.output});
     try std.testing.expect(offline.ok);
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(tree.io, packages, .{}));
-    const shipped = try runIn(&tree, unpacked, &.{try tree.path(try allocator.print("{s}/zig-out/bin/{s}", .{ unpacked, exe }))}, environ_map);
+    const shipped = try TestEndToEnd.runIn(&tree, unpacked, &.{try tree.path(try allocator.print("{s}/zig-out/bin/{s}", .{ unpacked, exe }))}, environ_map);
     try std.testing.expect(std.mem.find(u8, shipped.output, "a=6 lazy=7") != null);
 
     // zigbuildx does nothing in a vendored tree.
     for ([_][]const u8{ "-Ddist", "zigbuildx-pin", "vendor" }) |refused| {
-        const outcome = try runIn(&tree, unpacked, &.{ zig, "build", refused }, environ_map);
+        const outcome = try TestEndToEnd.runIn(&tree, unpacked, &.{ zig, "build", refused }, environ_map);
         try std.testing.expect(!outcome.ok);
         try std.testing.expect(std.mem.find(u8, outcome.output, "vendored tree") != null);
     }

@@ -47,15 +47,6 @@ pub const Android = struct {
         return self;
     }
 
-    /// Creates an unresolved handle with no build graph, for the unit tests.
-    ///
-    /// - `allocator`: Backs the resolved paths; must outlive the handle.
-    /// - `io`: IO for inspecting the SDK.
-    /// - Returns: The handle, usable with `resolveFrom` but not `resolve` or `configure`.
-    fn initWith(allocator: std.mem.Allocator, io: std.Io) Self {
-        return Self{ .arena = std.heap.ArenaAllocator.init(allocator), .io = io };
-    }
-
     /// Frees the resolved paths.
     ///
     /// - `self`: The handle.
@@ -109,6 +100,15 @@ pub const Android = struct {
         lib.root_module.link_libc = true;
         lib.setLibCFile(self.b.addWriteFiles().add(self.b.fmt("libc-{s}-{d}.txt", .{ abi.dirName(), api }), try self.libCText(abi, api)));
         lib.link_z_max_page_size = page_size;
+    }
+
+    /// Creates an unresolved handle with no build graph, for the unit tests.
+    ///
+    /// - `allocator`: Backs the resolved paths; must outlive the handle.
+    /// - `io`: IO for inspecting the SDK.
+    /// - Returns: The handle, usable with `resolveFrom` but not `resolve` or `configure`.
+    fn initWith(allocator: std.mem.Allocator, io: std.Io) Self {
+        return Self{ .arena = std.heap.ArenaAllocator.init(allocator), .io = io };
     }
 
     /// Populates the handle from `environ` for a `host` build.
@@ -268,27 +268,32 @@ test "versionOf reads the numbers in a name" {
     try std.testing.expectEqual(@as(?[4]u32, null), Android.versionOf("android-Baklava"));
 }
 
-/// Builds a fake SDK under `root`: two NDKs, the newer with a sysroot for every host.
-///
-/// - `io`: IO for the filesystem.
-/// - `root`: The directory to build it in.
-/// - Returns: IO errors.
-fn makeFakeSdk(io: std.Io, root: std.Io.Dir) !void {
-    const dirs = [_][]const u8{
-        "sdk/ndk/26.3.11579264/toolchains/llvm/prebuilt/darwin-x86_64/sysroot",
-        "sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/darwin-x86_64/sysroot",
-        "sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/sysroot",
-        "sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/windows-x86_64/sysroot",
-    };
-    for (dirs) |dir| try root.createDirPath(io, dir);
-}
+/// A fake Android SDK.
+const TestSdk = struct {
+    const Self = @This();
+
+    /// Builds a fake SDK under `root`: two NDKs, the newer with a sysroot for every host.
+    ///
+    /// - `io`: IO for the filesystem.
+    /// - `root`: The directory to build it in.
+    /// - Returns: IO errors.
+    fn make(io: std.Io, root: std.Io.Dir) !void {
+        const dirs = [_][]const u8{
+            "sdk/ndk/26.3.11579264/toolchains/llvm/prebuilt/darwin-x86_64/sysroot",
+            "sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/darwin-x86_64/sysroot",
+            "sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/sysroot",
+            "sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/windows-x86_64/sysroot",
+        };
+        for (dirs) |dir| try root.createDirPath(io, dir);
+    }
+};
 
 test "resolve picks the newest NDK, and the sysroot for every host" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    try makeFakeSdk(io, tmp.dir);
+    try TestSdk.make(io, tmp.dir);
     const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(root);
     const sdk = try std.Io.Dir.path.join(allocator, &.{ root, "sdk" });
@@ -326,7 +331,7 @@ test "an explicit NDK wins over the SDK's newest" {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    try makeFakeSdk(io, tmp.dir);
+    try TestSdk.make(io, tmp.dir);
     const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(root);
     const sdk = try std.Io.Dir.path.join(allocator, &.{ root, "sdk" });

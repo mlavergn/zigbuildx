@@ -1,5 +1,6 @@
 const std = @import("std");
 const mod = @import("module.zig");
+const zigbuildx = @import("../module.zig");
 
 /// A file a package installs from the build, under `/usr`.
 pub const PackageFile = struct {
@@ -35,7 +36,7 @@ pub const PackageOptions = struct {
     /// A GUI app: on Linux its executable, desktop entry and icon, always under
     /// `/usr` (`linux_subdir` is for installs); on macOS the `.app` the `.dmg`
     /// holds. Its executable is not also listed in `programs`.
-    app: ?mod.platform.AppBundle = null,
+    app: ?zigbuildx.platform.AppBundle = null,
 };
 
 /// A file of a Linux package and the build output it comes from.
@@ -120,13 +121,13 @@ pub const Package = struct {
     pub fn loadInfo(b: *std.Build, info: *mod.PackageInfo) !?[]const u8 {
         const io = b.graph.io;
         const manifest_path = try b.root.joinString(b.allocator, "build.zig.zon");
-        const manifest_source = mod.core.File.readOptionalZ(b.allocator, io, manifest_path, .limited(mod.deps.Manifest.max_bytes)) catch |err| {
+        const manifest_source = zigbuildx.core.File.readOptionalZ(b.allocator, io, manifest_path, std.Io.Limit.limited(zigbuildx.deps.Manifest.max_bytes)) catch |err| {
             return try b.allocator.print("cannot read {s} [{any}]", .{ manifest_path, err });
         } orelse return try b.allocator.print("{s} is missing", .{manifest_path});
-        const manifest = mod.deps.Manifest.parse(b.allocator, manifest_source) catch return try b.allocator.print("{s} does not parse", .{manifest_path});
+        const manifest = zigbuildx.deps.Manifest.parse(b.allocator, manifest_source) catch return try b.allocator.print("{s} does not parse", .{manifest_path});
 
         const path = try b.root.joinString(b.allocator, mod.PackageInfo.file_name);
-        const source = mod.core.File.readOptionalZ(b.allocator, io, path, .limited(mod.PackageInfo.max_bytes)) catch |err| {
+        const source = zigbuildx.core.File.readOptionalZ(b.allocator, io, path, std.Io.Limit.limited(mod.PackageInfo.max_bytes)) catch |err| {
             return try b.allocator.print("cannot read {s} [{any}]", .{ path, err });
         };
         var given: mod.PackageInfo = .{};
@@ -173,12 +174,12 @@ pub const Package = struct {
                     if (format[1] == null) return try allocator.print("{s}: no .{s} architecture for {s}-{s}", .{ info.name, format[0], @tagName(target.cpu.arch), @tagName(target.abi) });
                 }
                 for (options.libraries) |library| {
-                    if (!mod.core.File.isContainedPath(library.name) or std.mem.findAny(u8, library.name, "/\\=") != null) {
+                    if (!zigbuildx.core.File.isContainedPath(library.name) or std.mem.findAny(u8, library.name, "/\\=") != null) {
                         return try allocator.print("{s}: library name \"{s}\" must be a file name", .{ info.name, library.name });
                     }
                 }
                 for (options.files) |file| {
-                    if (!mod.core.File.isContainedPath(file.dest) or std.mem.findAny(u8, file.dest, "\\=") != null) {
+                    if (!zigbuildx.core.File.isContainedPath(file.dest) or std.mem.findAny(u8, file.dest, "\\=") != null) {
                         return try allocator.print("{s}: file dest \"{s}\" must be a relative path with no . or .. part, '\\' or '='", .{ info.name, file.dest });
                     }
                 }
@@ -198,7 +199,7 @@ pub const Package = struct {
     /// - `app`: The app being packaged.
     /// - `info`: What the package says about itself, checked.
     /// - Returns: The message, or null when `package.zon` names no app or names this one; allocation errors.
-    fn appMismatch(allocator: std.mem.Allocator, app: mod.platform.AppBundle, info: *const mod.PackageInfo) !?[]const u8 {
+    fn appMismatch(allocator: std.mem.Allocator, app: zigbuildx.platform.AppBundle, info: *const mod.PackageInfo) !?[]const u8 {
         if (info.product_name.len != 0 and !std.mem.eql(u8, app.name, info.product_name)) {
             return try allocator.print("{s}: the app is named \"{s}\", but {s}'s product_name is \"{s}\"", .{ info.name, app.name, mod.PackageInfo.file_name, info.product_name });
         }
@@ -226,10 +227,10 @@ pub const Package = struct {
         };
         if (options.libraries.len != 0) {
             const rpath = b.fmt("$ORIGIN/../lib/{s}", .{info.name});
-            for (options.programs) |exe| mod.core.RPath.addOnce(exe.root_module, rpath);
-            if (options.app) |app| mod.core.RPath.addOnce(app.exe.root_module, rpath);
+            for (options.programs) |exe| zigbuildx.core.RPath.addOnce(exe.root_module, rpath);
+            if (options.app) |app| zigbuildx.core.RPath.addOnce(app.exe.root_module, rpath);
         }
-        var text: std.Io.Writer.Allocating = .init(b.allocator);
+        var text = std.Io.Writer.Allocating.init(b.allocator);
         std.zon.stringify.serialize(info.*, .{ .whitespace = false }, &text.writer) catch @panic("OOM");
         const info_file = b.addWriteFiles().add(mod.PackageInfo.file_name, text.written());
         const version = (mod.PackageInfo.packageVersion(b.allocator, info.version) catch @panic("OOM")).?;
@@ -250,7 +251,7 @@ pub const Package = struct {
     /// - `entries`: The files.
     /// - Returns: The package file.
     fn addFormat(self: *Self, b: *std.Build, format: []const u8, file_name: []const u8, info_file: std.Build.LazyPath, arch: []const u8, entries: []const PackageEntry) std.Build.LazyPath {
-        const run = b.addRunArtifact(mod.deps.ToolArtifact.add(b));
+        const run = b.addRunArtifact(zigbuildx.deps.ToolArtifact.add(b));
         run.setName(b.fmt("package {s}", .{file_name}));
         run.addArgs(&.{ "package", format });
         const out = run.addOutputFileArg2(file_name, .{});
@@ -269,10 +270,10 @@ pub const Package = struct {
     /// - `b`: The build graph.
     /// - `app`: The app.
     /// - `info`: What the package says about itself, for the version.
-    fn addMacos(self: *Self, b: *std.Build, app: mod.platform.AppBundle, info: *const mod.PackageInfo) void {
-        const bundle = mod.platform.App.addBundle(b, app).?;
+    fn addMacos(self: *Self, b: *std.Build, app: zigbuildx.platform.AppBundle, info: *const mod.PackageInfo) void {
+        const bundle = zigbuildx.platform.App.addBundle(b, app).?;
         const file_name = b.fmt("{s}-{s}.dmg", .{ app.name, info.version });
-        const run = b.addRunArtifact(mod.deps.ToolArtifact.add(b));
+        const run = b.addRunArtifact(zigbuildx.deps.ToolArtifact.add(b));
         run.setName(b.fmt("package {s}", .{file_name}));
         run.addArgs(&.{ "package", "dmg" });
         const out = run.addOutputFileArg2(file_name, .{});
@@ -298,7 +299,7 @@ pub const Package = struct {
         for (options.programs) |exe| try entries.append(allocator, .{ .path = exe.getEmittedBin(), .dest = try allocator.print("usr/bin/{s}", .{exe.name}), .mode = executable });
         if (options.app) |app| {
             try entries.append(allocator, .{ .path = app.exe.getEmittedBin(), .dest = try allocator.print("usr/bin/{s}", .{app.linuxName()}), .mode = executable });
-            try entries.append(allocator, .{ .path = mod.platform.App.addDesktopEntry(b, app), .dest = try allocator.print("usr/{s}", .{try app.linuxDesktopPath(allocator)}), .mode = plain });
+            try entries.append(allocator, .{ .path = zigbuildx.platform.App.addDesktopEntry(b, app), .dest = try allocator.print("usr/{s}", .{try app.linuxDesktopPath(allocator)}), .mode = plain });
             if (app.png) |png| try entries.append(allocator, .{ .path = png, .dest = try allocator.print("usr/{s}", .{try app.linuxIconPath(allocator)}), .mode = plain });
         }
         for (options.libraries) |library| try entries.append(allocator, .{ .path = library.path, .dest = try allocator.print("usr/lib/{s}/{s}", .{ info.name, library.name }), .mode = plain });
@@ -344,7 +345,7 @@ test "appMismatch holds the app to the name and identifier package.zon gives" {
     defer arena.deinit();
     const allocator = arena.allocator();
     // SAFETY: appMismatch reads only the name and identifier, never `exe`.
-    const app: mod.platform.AppBundle = .{ .name = "Hello", .identifier = "com.example.hello", .version = "1.2.0", .exe = undefined };
+    const app: zigbuildx.platform.AppBundle = .{ .name = "Hello", .identifier = "com.example.hello", .version = "1.2.0", .exe = undefined };
     const unnamed = mod.PackageInfo{ .name = "hello", .version = "1.2.0" };
     try std.testing.expectEqual(null, try Package.appMismatch(allocator, app, &unnamed));
     const named = mod.PackageInfo{ .name = "hello", .version = "1.2.0", .product_name = "Hello", .product_bundle_identifier = "com.example.hello" };

@@ -54,11 +54,11 @@ pub const InstallOptions = mod.install.InstallOptions;
 pub const UserInstall = mod.install.UserInstall;
 /// What `UserInstall.add` installs; named, for a value built outside the literal.
 pub const UserInstallOptions = mod.install.UserInstallOptions;
-/// Builds an iOS or tvOS app and, signed for a device through zigcodesign, its `.ipa`.
+/// Builds an iOS or tvOS app and, signed for a device with zigcodesign's module, its `.ipa`.
 pub const Ipa = mod.packaging.Ipa;
 /// What `Ipa.add` builds.
 pub const IpaOptions = mod.packaging.IpaOptions;
-/// How `Ipa.add` signs the bundle: an identity's files, a provisioning profile, entitlements.
+/// How `Ipa.add` signs the bundle: an identity's files or a secrets store, a provisioning profile, entitlements.
 pub const IpaSigning = mod.packaging.IpaSigning;
 /// Where `Ipa.add` puts the app and the `.ipa`.
 pub const IpaOutput = mod.packaging.IpaOutput;
@@ -68,12 +68,14 @@ pub const Docs = mod.docs.Docs;
 /// Declares zigbuildx's host tool and its own test step; a consumer never calls it.
 ///
 /// - `b`: The build graph.
-pub fn build(b: *std.Build) void {
+/// - Returns: Errors from finding the Mac's SDK, for the signing tool alone.
+pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const test_filter = b.option([]const u8, "test-filter", "Run unit tests that match filter");
     // An option, not an environment variable: Zig 0.17 reuses a cached configure, whose Run steps keep the environment they were configured with.
     const vendor_check = b.option(bool, "vendor-check", "Also run the slow end-to-end test of zig build vendor (make vendor)") orelse false;
+    const checkouts = b.option([]const u8, mod.deps.ToolArtifact.checkouts_option, "The folder holding the zigcodesign, zigcrypto, zigsecrets and zigstorage checkouts: also declare the signing tool, and test it");
 
     // Installed, because an installed artifact is what `Dependency.artifact` finds
     // when an extension asks for the host tool (`src/deps/tool_artifact.zig`).
@@ -99,4 +101,15 @@ pub fn build(b: *std.Build) void {
     run_tests.setEnvironmentVariable("ZIGBUILDX_VENDOR_CHECK", if (vendor_check) "1" else "0");
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_tests.step);
+
+    // Only for a build that signs (`Ipa`), so no other needs the checkouts or compiles them.
+    const folder = checkouts orelse return;
+    b.installArtifact(b.addExecutable(.{ .name = mod.deps.ToolArtifact.signing_name, .root_module = try mod.packaging.SigningCheckouts.addToolModule(b, folder, .safe) }));
+    const signing_tests = b.addTest(.{
+        .name = "signing",
+        .root_module = try mod.packaging.SigningCheckouts.addToolModule(b, folder, .debug),
+        .filters = if (test_filter) |filter| &.{filter} else &.{"signing"},
+    });
+    const signing_step = b.step("test-signing", "Run the signing tool's tests (-Dsigning-checkouts)");
+    signing_step.dependOn(&b.addRunArtifact(signing_tests).step);
 }

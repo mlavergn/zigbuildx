@@ -33,7 +33,7 @@ pub const Deb = struct {
         };
         const control_tar = try mod.Payload.gzip(allocator, try Self.tar(allocator, &control_files));
         const data_tar = try mod.Payload.gzip(allocator, try Self.tar(allocator, payload.entries));
-        var out: std.Io.Writer.Allocating = .init(allocator);
+        var out = std.Io.Writer.Allocating.init(allocator);
         out.writer.writeAll(ar_magic) catch return error.OutOfMemory;
         Self.arMember(&out.writer, "debian-binary", format_version) catch return error.OutOfMemory;
         Self.arMember(&out.writer, "control.tar.gz", control_tar) catch return error.OutOfMemory;
@@ -76,7 +76,7 @@ pub const Deb = struct {
     /// - `installed`: The size of the files, in bytes.
     /// - Returns: The text; allocation errors.
     fn control(allocator: std.mem.Allocator, info: *const mod.PackageInfo, version: []const u8, deb_arch: []const u8, installed: u64) ![]u8 {
-        var text: std.Io.Writer.Allocating = .init(allocator);
+        var text = std.Io.Writer.Allocating.init(allocator);
         const w = &text.writer;
         w.print("Package: {s}\nVersion: {s}\nArchitecture: {s}\nMaintainer: {s}\nInstalled-Size: {d}\n", .{ info.name, version, deb_arch, info.maintainer, (installed + 1023) / 1024 }) catch return error.OutOfMemory;
         if (info.deb_depends.len != 0) {
@@ -104,7 +104,7 @@ pub const Deb = struct {
     /// - `payload`: The files.
     /// - Returns: The text; allocation errors.
     fn md5sums(allocator: std.mem.Allocator, payload: *const mod.Payload) ![]u8 {
-        var text: std.Io.Writer.Allocating = .init(allocator);
+        var text = std.Io.Writer.Allocating.init(allocator);
         for (payload.entries) |entry| {
             if (entry.is_directory) continue;
             var digest: [std.crypto.hash.Md5.digest_length]u8 = undefined;
@@ -120,7 +120,7 @@ pub const Deb = struct {
     /// - `entries`: The entries, sorted, each directory before what it holds.
     /// - Returns: The `.tar`; allocation errors.
     fn tar(allocator: std.mem.Allocator, entries: []const mod.PayloadFile) ![]u8 {
-        var out: std.Io.Writer.Allocating = .init(allocator);
+        var out = std.Io.Writer.Allocating.init(allocator);
         var writer: std.tar.Writer = .{ .underlying_writer = &out.writer };
         Self.writeTar(&writer, allocator, entries) catch |err| switch (err) {
             error.OutOfMemory, error.WriteFailed => return error.OutOfMemory,
@@ -165,52 +165,57 @@ pub const Deb = struct {
 // -----------------------------------------------------------------------------
 // Unit Tests
 
-/// Splits an `ar` archive into its members' names and contents.
-///
-/// - `allocator`: Allocator for the lists.
-/// - `bytes`: The archive.
-/// - Returns: The names and contents, in order; `error.InvalidArchive` when it is not one.
-fn testMembers(allocator: std.mem.Allocator, bytes: []const u8) !struct { names: [][]const u8, datas: [][]const u8 } {
-    if (!std.mem.startsWith(u8, bytes, Deb.ar_magic)) return error.InvalidArchive;
-    var names: std.ArrayList([]const u8) = .empty;
-    var datas: std.ArrayList([]const u8) = .empty;
-    var at: usize = Deb.ar_magic.len;
-    while (at < bytes.len) {
-        const header = bytes[at..][0..60];
-        if (!std.mem.eql(u8, header[58..60], "`\n")) return error.InvalidArchive;
-        const size = try std.fmt.parseInt(usize, std.mem.trim(u8, header[48..58], " "), 10);
-        try names.append(allocator, std.mem.trim(u8, header[0..16], " "));
-        try datas.append(allocator, bytes[at + 60 ..][0..size]);
-        at += 60 + size + size % 2;
-    }
-    return .{ .names = names.items, .datas = datas.items };
-}
+/// Reads a `.deb` back.
+const TestDeb = struct {
+    const Self = @This();
 
-/// Lists a `.tar.gz`'s entries as `<name> <mode octal>` lines, each file followed by its contents.
-///
-/// - `allocator`: Allocator for the listing.
-/// - `bytes`: The `.tar.gz`.
-/// - Returns: The listing; read errors.
-fn testTarListing(allocator: std.mem.Allocator, bytes: []const u8) ![]const u8 {
-    var reader: std.Io.Reader = .fixed(bytes);
-    var window: [std.compress.flate.max_window_len]u8 = undefined;
-    var decompress: std.compress.flate.Decompress = .init(&reader, .gzip, &window);
-    const raw = try decompress.reader.allocRemaining(allocator, .limited(1 << 20));
-    var raw_reader: std.Io.Reader = .fixed(raw);
-    var name_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    var link_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    var it: std.tar.Iterator = .init(&raw_reader, .{ .file_name_buffer = &name_buffer, .link_name_buffer = &link_buffer });
-    var out: std.Io.Writer.Allocating = .init(allocator);
-    while (try it.next()) |entry| {
-        try out.writer.print("{s} {o}\n", .{ entry.name, entry.mode });
-        if (entry.kind == .file) {
-            var content: std.Io.Writer.Allocating = .init(allocator);
-            try it.streamRemaining(entry, &content.writer);
-            try out.writer.writeAll(content.written());
+    /// Splits an `ar` archive into its members' names and contents.
+    ///
+    /// - `allocator`: Allocator for the lists.
+    /// - `bytes`: The archive.
+    /// - Returns: The names and contents, in order; `error.InvalidArchive` when it is not one.
+    fn members(allocator: std.mem.Allocator, bytes: []const u8) !struct { names: [][]const u8, datas: [][]const u8 } {
+        if (!std.mem.startsWith(u8, bytes, Deb.ar_magic)) return error.InvalidArchive;
+        var names: std.ArrayList([]const u8) = .empty;
+        var datas: std.ArrayList([]const u8) = .empty;
+        var at: usize = Deb.ar_magic.len;
+        while (at < bytes.len) {
+            const header = bytes[at..][0..60];
+            if (!std.mem.eql(u8, header[58..60], "`\n")) return error.InvalidArchive;
+            const size = try std.fmt.parseInt(usize, std.mem.trim(u8, header[48..58], " "), 10);
+            try names.append(allocator, std.mem.trim(u8, header[0..16], " "));
+            try datas.append(allocator, bytes[at + 60 ..][0..size]);
+            at += 60 + size + size % 2;
         }
+        return .{ .names = names.items, .datas = datas.items };
     }
-    return out.written();
-}
+
+    /// Lists a `.tar.gz`'s entries as `<name> <mode octal>` lines, each file followed by its contents.
+    ///
+    /// - `allocator`: Allocator for the listing.
+    /// - `bytes`: The `.tar.gz`.
+    /// - Returns: The listing; read errors.
+    fn tarListing(allocator: std.mem.Allocator, bytes: []const u8) ![]const u8 {
+        var reader = std.Io.Reader.fixed(bytes);
+        var window: [std.compress.flate.max_window_len]u8 = undefined;
+        var decompress = std.compress.flate.Decompress.init(&reader, .gzip, &window);
+        const raw = try decompress.reader.allocRemaining(allocator, std.Io.Limit.limited(1 << 20));
+        var raw_reader = std.Io.Reader.fixed(raw);
+        var name_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        var link_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        var it = std.tar.Iterator.init(&raw_reader, .{ .file_name_buffer = &name_buffer, .link_name_buffer = &link_buffer });
+        var out = std.Io.Writer.Allocating.init(allocator);
+        while (try it.next()) |entry| {
+            try out.writer.print("{s} {o}\n", .{ entry.name, entry.mode });
+            if (entry.kind == .file) {
+                var content = std.Io.Writer.Allocating.init(allocator);
+                try it.streamRemaining(entry, &content.writer);
+                try out.writer.writeAll(content.written());
+            }
+        }
+        return out.written();
+    }
+};
 
 test "arch names Debian's architectures" {
     const linux = std.Target.Query{ .os_tag = .linux };
@@ -248,7 +253,7 @@ test "pack writes an ar archive whose control and data read back, the same bytes
     const payload = try mod.Payload.init(allocator, &files);
     const deb = try Deb.pack(allocator, &info, "1.0.0~rc.1", "amd64", &payload);
 
-    const members = try testMembers(allocator, deb);
+    const members = try TestDeb.members(allocator, deb);
     try std.testing.expectEqual(3, members.names.len);
     try std.testing.expectEqualStrings("debian-binary", members.names[0]);
     try std.testing.expectEqualStrings("2.0\n", members.datas[0]);
@@ -274,7 +279,7 @@ test "pack writes an ar archive whose control and data read back, the same bytes
         \\b61b2d6c6fa62903b882aaa53452c111  usr/bin/hello
         \\764efa883dda1e11db47671c4a3bbd9e  usr/share/doc/hello/README
         \\
-    , try testTarListing(allocator, members.datas[1]));
+    , try TestDeb.tarListing(allocator, members.datas[1]));
     try std.testing.expectEqualStrings(
         \\./ 755
         \\./usr 755
@@ -286,7 +291,7 @@ test "pack writes an ar archive whose control and data read back, the same bytes
         \\./usr/share/doc/hello/README 644
         \\hi
         \\
-    , try testTarListing(allocator, members.datas[2]));
+    , try TestDeb.tarListing(allocator, members.datas[2]));
 
     // The same files pack to the same bytes, whatever order they came in.
     const reversed = try mod.Payload.init(allocator, &.{ files[1], files[0] });

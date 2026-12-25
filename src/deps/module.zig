@@ -39,13 +39,6 @@ pub const LazyImport = @import("lazy_import.zig").LazyImport;
 /// Finds the host tool's artifact for a consumer's build graph.
 pub const ToolArtifact = @import("tool_artifact.zig").ToolArtifact;
 
-// Other folders, for this folder's files.
-
-/// Generic helpers: `File`, `Git`, `RPath`.
-pub const core = @import("../module.zig").core;
-/// Test fixtures: `TestTree`, `ZipBuilder`.
-pub const testing = @import("../module.zig").testing;
-
 test {
     std.testing.refAllDecls(@This());
 }

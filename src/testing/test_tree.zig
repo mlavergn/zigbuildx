@@ -1,5 +1,6 @@
 const std = @import("std");
 const mod = @import("module.zig");
+const zigbuildx = @import("../module.zig");
 
 /// A scratch tree for the tests of `Sync`, `Stage` and `Vendor`: a consumer, origin repositories, and shared checkouts.
 ///
@@ -108,7 +109,7 @@ pub const TestTree = struct {
     ///
     /// - `self`: The fixture.
     /// - Returns: The finished run; its errors.
-    pub fn sync(self: *Self) !mod.deps.Sync {
+    pub fn sync(self: *Self) !zigbuildx.deps.Sync {
         return self.syncIn(.develop);
     }
 
@@ -117,8 +118,8 @@ pub const TestTree = struct {
     /// - `self`: The fixture.
     /// - `mode`: How siblings are treated.
     /// - Returns: The finished run; its errors.
-    pub fn syncIn(self: *Self, mode: mod.deps.Mode) !mod.deps.Sync {
-        var run_ = try mod.deps.Sync.init(self.allocator(), self.io, try self.path("consumer"));
+    pub fn syncIn(self: *Self, mode: zigbuildx.deps.Mode) !zigbuildx.deps.Sync {
+        var run_ = try zigbuildx.deps.Sync.init(self.allocator(), self.io, try self.path("consumer"));
         run_.mode = mode;
         try run_.run();
         return run_;
@@ -139,7 +140,7 @@ pub const TestTree = struct {
     /// - `self`: The fixture.
     /// - Returns: The message; `error.TestUnexpectedResult` when the sync succeeds.
     pub fn syncFails(self: *Self) ![]const u8 {
-        var run_ = try mod.deps.Sync.init(self.allocator(), self.io, try self.path("consumer"));
+        var run_ = try zigbuildx.deps.Sync.init(self.allocator(), self.io, try self.path("consumer"));
         run_.run() catch |err| {
             try std.testing.expectEqual(error.DepsFailed, err);
             return run_.problem;
@@ -154,7 +155,7 @@ pub const TestTree = struct {
     /// - `rev_`: The revision.
     /// - Returns: The SHA; `error.TestUnexpectedResult` when it is not there.
     pub fn rev(self: *Self, sub: []const u8, rev_: []const u8) ![]const u8 {
-        return try mod.core.Git.revParse(self.allocator(), self.io, try self.path(sub), rev_) orelse error.TestUnexpectedResult;
+        return try zigbuildx.core.Git.revParse(self.allocator(), self.io, try self.path(sub), rev_) orelse error.TestUnexpectedResult;
     }
 
     /// Writes a zip of `entries` (name, contents) at `sub`.
@@ -230,7 +231,7 @@ pub const TestTree = struct {
     /// - `sub`: The file, relative to the scratch root.
     /// - Returns: Its contents, owned by the fixture; IO errors.
     pub fn read(self: *Self, sub: []const u8) ![]u8 {
-        return self.tmp.dir.readFileAlloc(self.io, sub, self.allocator(), .limited(Self.max_read_bytes));
+        return self.tmp.dir.readFileAlloc(self.io, sub, self.allocator(), std.Io.Limit.limited(Self.max_read_bytes));
     }
 
     /// Runs a command and expects it to succeed.

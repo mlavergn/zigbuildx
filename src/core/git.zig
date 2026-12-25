@@ -473,9 +473,13 @@ pub const Git = struct {
 /// A scratch origin repository with one commit on `main`, tagged `v1`.
 const TestRepo = struct {
     const Self = @This();
+    /// Owns `root`, and backs the paths.
     allocator: std.mem.Allocator,
+    /// IO for the filesystem and `git`.
     io: std.Io,
+    /// The scratch directory.
     tmp: std.testing.TmpDir,
+    /// Its absolute path.
     root: [:0]const u8,
 
     /// Creates the scratch directory and the origin repository in it.

@@ -38,7 +38,7 @@ pub const PackageRun = struct {
         if (args.len < 5) return Self.badArguments();
 
         const info_path = args[3];
-        const source = try std.Io.Dir.cwd().readFileAllocOptions(io, info_path, allocator, .limited(mod.PackageInfo.max_serialized_bytes), .of(u8), 0);
+        const source = try std.Io.Dir.cwd().readFileAllocOptions(io, info_path, allocator, std.Io.Limit.limited(mod.PackageInfo.max_serialized_bytes), std.mem.Alignment.of(u8), 0);
         // SAFETY: parse fills it before returning error.ParseZon, the only path that reads it.
         var diagnostics: std.zon.parse.Diagnostics = undefined;
         const info = mod.PackageInfo.parse(allocator, source, &diagnostics) catch |err| switch (err) {
@@ -72,7 +72,7 @@ pub const PackageRun = struct {
             log.err("bad file argument {s}; {s}", .{ arg, usage });
             return error.InvalidArguments;
         };
-        const bytes = std.Io.Dir.cwd().readFileAlloc(io, parsed.source, allocator, .limited(max_file_bytes)) catch |err| switch (err) {
+        const bytes = std.Io.Dir.cwd().readFileAlloc(io, parsed.source, allocator, std.Io.Limit.limited(max_file_bytes)) catch |err| switch (err) {
             error.StreamTooLong => return Self.fail("{s}: a packaged file holds at most 4 GiB", .{parsed.source}),
             else => return err,
         };

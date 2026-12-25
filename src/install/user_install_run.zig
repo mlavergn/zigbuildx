@@ -1,6 +1,7 @@
 const std = @import("std");
 const log = std.log.scoped(.zigbuildx_install);
 const mod = @import("module.zig");
+const zigbuildx = @import("../module.zig");
 const builtin = @import("builtin");
 
 /// What an `install-user` argument does.
@@ -49,7 +50,7 @@ const UserInstallItem = struct {
     fn isDest(dest: []const u8) bool {
         const up = "../";
         const inside = if (std.mem.startsWith(u8, dest, up)) dest[up.len..] else dest;
-        return mod.core.File.isContainedPath(inside);
+        return zigbuildx.core.File.isContainedPath(inside);
     }
 };
 
@@ -108,7 +109,7 @@ pub const UserInstallRun = struct {
             .file => try Self.installFile(allocator, io, item.source, dest, builtin.os.tag == .windows),
             .tree => try Self.installTree(allocator, io, item.source, dest),
             // A layout with no icons yet has nothing to touch.
-            .touch => if (try mod.core.File.exists(io, dest)) try std.Io.Dir.cwd().setTimestampsNow(io, dest, .{}),
+            .touch => if (try zigbuildx.core.File.exists(io, dest)) try std.Io.Dir.cwd().setTimestampsNow(io, dest, .{}),
         }
     }
 
@@ -122,10 +123,10 @@ pub const UserInstallRun = struct {
     /// - Returns: IO and allocation errors.
     fn installFile(allocator: std.mem.Allocator, io: std.Io, source: []const u8, dest: []const u8, rename_busy: bool) !void {
         const cwd = std.Io.Dir.cwd();
-        try mod.core.File.createParentDir(io, dest);
+        try zigbuildx.core.File.createParentDir(io, dest);
         cwd.copyFile(source, cwd, dest, io, .{}) catch |err| switch (err) {
             error.AccessDenied, error.FileBusy => {
-                if (!rename_busy or !try mod.core.File.exists(io, dest)) return err;
+                if (!rename_busy or !try zigbuildx.core.File.exists(io, dest)) return err;
                 const aside = try Self.renameAside(allocator, io, dest);
                 cwd.copyFile(source, cwd, dest, io, .{}) catch |retry_err| {
                     // Put the old file back, so the program is still installed.
@@ -170,8 +171,8 @@ pub const UserInstallRun = struct {
         // What an install that stopped partway left.
         try cwd.deleteTree(io, fresh);
         try cwd.deleteTree(io, old);
-        try mod.core.File.copyTree(allocator, io, source, fresh, &.{});
-        const replacing = try mod.core.File.exists(io, dest);
+        try zigbuildx.core.File.copyTree(allocator, io, source, fresh, &.{});
+        const replacing = try zigbuildx.core.File.exists(io, dest);
         if (replacing) try cwd.rename(dest, cwd, old, io);
         cwd.rename(fresh, cwd, dest, io) catch |err| {
             if (replacing) cwd.rename(old, cwd, dest, io) catch |restore_err| log.warn("the old {s} stays at {s}: {t}", .{ dest, old, restore_err });
@@ -245,9 +246,9 @@ test "install-user copies files fresh, replaces a tree whole and touches what ex
     process_init.io = io;
     process_init.environ_map = &environ_map;
     try UserInstallRun.command(process_init, &args);
-    try std.testing.expectEqualStrings("program", try tmp.dir.readFileAlloc(io, "home/bin/hello", allocator, .limited(64)));
-    try std.testing.expectEqualStrings("program", try tmp.dir.readFileAlloc(io, "home/share/applications/hello.desktop", allocator, .limited(64)));
-    try std.testing.expectEqualStrings("plist", try tmp.dir.readFileAlloc(io, "home/bin/Hello.app/Contents/Info.plist", allocator, .limited(64)));
+    try std.testing.expectEqualStrings("program", try tmp.dir.readFileAlloc(io, "home/bin/hello", allocator, std.Io.Limit.limited(64)));
+    try std.testing.expectEqualStrings("program", try tmp.dir.readFileAlloc(io, "home/share/applications/hello.desktop", allocator, std.Io.Limit.limited(64)));
+    try std.testing.expectEqualStrings("plist", try tmp.dir.readFileAlloc(io, "home/bin/Hello.app/Contents/Info.plist", allocator, std.Io.Limit.limited(64)));
     try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "home/bin/Hello.app/Contents/Stale", .{}));
     const after = try tmp.dir.statFile(io, "home/share/icons/hicolor", .{});
     try std.testing.expect(after.mtime.nanoseconds > long_ago.nanoseconds);
@@ -269,7 +270,7 @@ test "install-user renames a file aside, replacing an earlier one" {
     const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     const aside = try UserInstallRun.renameAside(allocator, io, try std.Io.Dir.path.join(allocator, &.{ root, "hello" }));
     try std.testing.expect(std.mem.endsWith(u8, aside, "hello.zigbuildx-old"));
-    try std.testing.expectEqualStrings("running", try tmp.dir.readFileAlloc(io, "hello.zigbuildx-old", allocator, .limited(64)));
+    try std.testing.expectEqualStrings("running", try tmp.dir.readFileAlloc(io, "hello.zigbuildx-old", allocator, std.Io.Limit.limited(64)));
     try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "hello", .{}));
 }
 
@@ -285,5 +286,5 @@ test "install-user leaves the tree there when the new one cannot be copied" {
     const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     const missing = try std.Io.Dir.path.join(allocator, &.{ root, "missing" });
     try std.testing.expectError(error.FileNotFound, UserInstallRun.installTree(allocator, io, missing, try std.Io.Dir.path.join(allocator, &.{ root, "Hello.app" })));
-    try std.testing.expectEqualStrings("installed", try tmp.dir.readFileAlloc(io, "Hello.app/Contents/Info.plist", allocator, .limited(64)));
+    try std.testing.expectEqualStrings("installed", try tmp.dir.readFileAlloc(io, "Hello.app/Contents/Info.plist", allocator, std.Io.Limit.limited(64)));
 }

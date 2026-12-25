@@ -1,6 +1,6 @@
 const std = @import("std");
 const log = std.log.scoped(.zigbuildx_zip_archive);
-const mod = @import("module.zig");
+const zigbuildx = @import("../module.zig");
 
 /// Unpacks a zip archive, fetched from a URL, as a `.path` dependency.
 ///
@@ -56,7 +56,7 @@ pub const ZipArchive = struct {
     /// - Returns: The URL, or `null` when `dir` has no stamp; IO errors.
     pub fn source(allocator: std.mem.Allocator, io: std.Io, dir: []const u8) !?[]const u8 {
         const path = try std.Io.Dir.path.join(allocator, &.{ dir, stamp_name });
-        const text = try mod.core.File.readOptional(allocator, io, path, .limited(Self.max_stamp_bytes)) orelse return null;
+        const text = try zigbuildx.core.File.readOptional(allocator, io, path, std.Io.Limit.limited(Self.max_stamp_bytes)) orelse return null;
         return std.mem.trimEnd(u8, text, "\r\n");
     }
 
@@ -80,10 +80,10 @@ pub const ZipArchive = struct {
         try Self.download(allocator, io, url, zip_path);
         const top = try Self.extract(allocator, io, zip_path, files);
         const build_zig = try std.Io.Dir.path.join(allocator, &.{ top, "build.zig" });
-        if (!try mod.core.File.exists(io, build_zig)) try cwd.writeFile(io, .{ .sub_path = build_zig, .data = Self.stub_build_zig });
+        if (!try zigbuildx.core.File.exists(io, build_zig)) try cwd.writeFile(io, .{ .sub_path = build_zig, .data = Self.stub_build_zig });
         const stamp = try std.Io.Dir.path.join(allocator, &.{ top, stamp_name });
         try cwd.writeFile(io, .{ .sub_path = stamp, .data = try allocator.print("{s}\n", .{url}) });
-        try mod.core.File.createParentDir(io, dest);
+        try zigbuildx.core.File.createParentDir(io, dest);
         // The old directory moves into staging, deleted with it, and comes back if the new one cannot take its place.
         const previous = try std.Io.Dir.path.join(allocator, &.{ staging, "previous" });
         var replaced = true;
@@ -108,7 +108,7 @@ pub const ZipArchive = struct {
     fn download(allocator: std.mem.Allocator, io: std.Io, url: []const u8, path: []const u8) !void {
         const cwd = std.Io.Dir.cwd();
         if (std.mem.startsWith(u8, url, Self.file_scheme)) {
-            const data = try cwd.readFileAlloc(io, url[Self.file_scheme.len..], allocator, .limited(Self.max_file_bytes));
+            const data = try cwd.readFileAlloc(io, url[Self.file_scheme.len..], allocator, std.Io.Limit.limited(Self.max_file_bytes));
             return cwd.writeFile(io, .{ .sub_path = path, .data = data });
         }
         // --fail turns an HTTP error into a non-zero exit; --show-error still prints it.
@@ -159,21 +159,26 @@ pub const ZipArchive = struct {
 // -----------------------------------------------------------------------------
 // Unit Tests
 
-/// Writes a zip of `entries` into `tmp` as `name`.
-///
-/// - `allocator`: An arena for the result.
-/// - `tmp`: The scratch directory.
-/// - `name`: The zip's file name.
-/// - `entries`: (name, contents) pairs, with `/`-separated names.
-/// - Returns: The zip's `file://` URL; IO and zip errors.
-fn writeTestZip(allocator: std.mem.Allocator, tmp: *std.testing.TmpDir, name: []const u8, entries: []const [2][]const u8) ![]const u8 {
-    var zip = mod.testing.ZipBuilder.init(allocator);
-    defer zip.deinit();
-    for (entries) |entry| try zip.addStored(entry[0], entry[1]);
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = name, .data = try zip.finish() });
-    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
-    return allocator.print("{s}{s}/{s}", .{ ZipArchive.file_scheme, root, name });
-}
+/// Zips on disk for the tests to unpack.
+const TestZip = struct {
+    const Self = @This();
+
+    /// Writes a zip of `entries` into `tmp` as `name`.
+    ///
+    /// - `allocator`: An arena for the result.
+    /// - `tmp`: The scratch directory.
+    /// - `name`: The zip's file name.
+    /// - `entries`: (name, contents) pairs, with `/`-separated names.
+    /// - Returns: The zip's `file://` URL; IO and zip errors.
+    fn write(allocator: std.mem.Allocator, tmp: *std.testing.TmpDir, name: []const u8, entries: []const [2][]const u8) ![]const u8 {
+        var zip = zigbuildx.testing.ZipBuilder.init(allocator);
+        defer zip.deinit();
+        for (entries) |entry| try zip.addStored(entry[0], entry[1]);
+        try tmp.dir.writeFile(std.testing.io, .{ .sub_path = name, .data = try zip.finish() });
+        const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+        return allocator.print("{s}{s}/{s}", .{ ZipArchive.file_scheme, root, name });
+    }
+};
 
 test "unpack strips a single top-level folder and stamps the URL" {
     std.testing.log_level = .err;
@@ -183,12 +188,12 @@ test "unpack strips a single top-level folder and stamps the URL" {
     defer arena.deinit();
     const allocator = arena.allocator();
     const io = std.testing.io;
-    const url = try writeTestZip(allocator, &tmp, "one.zip", &.{ .{ "release-1/a.c", "one" }, .{ "release-1/inc/a.h", "h" } });
+    const url = try TestZip.write(allocator, &tmp, "one.zip", &.{ .{ "release-1/a.c", "one" }, .{ "release-1/inc/a.h", "h" } });
     const dest = try std.Io.Dir.path.join(allocator, &.{ try tmp.dir.realPathFileAlloc(io, ".", allocator), "dep" });
 
     try std.testing.expectEqual(null, try ZipArchive.source(allocator, io, dest));
     try ZipArchive.unpack(allocator, io, url, dest);
-    const a = try tmp.dir.readFileAlloc(io, "dep/a.c", allocator, .limited(64));
+    const a = try tmp.dir.readFileAlloc(io, "dep/a.c", allocator, std.Io.Limit.limited(64));
     try std.testing.expectEqualStrings("one", a);
     try tmp.dir.access(io, "dep/inc/a.h", .{});
     try tmp.dir.access(io, "dep/build.zig", .{});
@@ -205,13 +210,13 @@ test "unpack replaces an earlier unpack, keeps an archive's own build.zig, and l
     const allocator = arena.allocator();
     const io = std.testing.io;
     const dest = try std.Io.Dir.path.join(allocator, &.{ try tmp.dir.realPathFileAlloc(io, ".", allocator), "dep" });
-    try ZipArchive.unpack(allocator, io, try writeTestZip(allocator, &tmp, "one.zip", &.{.{ "release-1/old.c", "one" }}), dest);
+    try ZipArchive.unpack(allocator, io, try TestZip.write(allocator, &tmp, "one.zip", &.{.{ "release-1/old.c", "one" }}), dest);
 
     // Two top-level entries: nothing is stripped.
-    const two = try writeTestZip(allocator, &tmp, "two.zip", &.{ .{ "new.c", "two" }, .{ "build.zig", "// own" } });
+    const two = try TestZip.write(allocator, &tmp, "two.zip", &.{ .{ "new.c", "two" }, .{ "build.zig", "// own" } });
     try ZipArchive.unpack(allocator, io, two, dest);
     try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "dep/old.c", .{}));
-    try std.testing.expectEqualStrings("// own", try tmp.dir.readFileAlloc(io, "dep/build.zig", allocator, .limited(64)));
+    try std.testing.expectEqualStrings("// own", try tmp.dir.readFileAlloc(io, "dep/build.zig", allocator, std.Io.Limit.limited(64)));
     try std.testing.expectEqualStrings(two, (try ZipArchive.source(allocator, io, dest)).?);
 
     const missing = try allocator.print("{s}{s}", .{ ZipArchive.file_scheme, try std.Io.Dir.path.join(allocator, &.{ dest, "..", "missing.zip" }) });
@@ -229,7 +234,7 @@ test "unpack refuses an entry naming a drive or a stream, and writes nothing" {
     const io = std.testing.io;
     const dest = try std.Io.Dir.path.join(allocator, &.{ try tmp.dir.realPathFileAlloc(io, ".", allocator), "dep" });
     for ([_][]const u8{ "C:\\Users\\Public\\x.c", "C:/x.c", "release-1/a.c:stream" }) |name| {
-        const url = try writeTestZip(allocator, &tmp, "bad.zip", &.{ .{ "release-1/ok.c", "ok" }, .{ name, "x" } });
+        const url = try TestZip.write(allocator, &tmp, "bad.zip", &.{ .{ "release-1/ok.c", "ok" }, .{ name, "x" } });
         try std.testing.expectError(error.ArchiveBadFilename, ZipArchive.unpack(allocator, io, url, dest));
         try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "dep", .{}));
     }

@@ -43,7 +43,7 @@ pub const File = struct {
     /// - `limit`: The most it may hold.
     /// - Returns: The 0-terminated contents, owned by the caller, or `null` when missing; `error.StreamTooLong` past `limit`.
     pub fn readOptionalZ(allocator: std.mem.Allocator, io: std.Io, path: []const u8, limit: std.Io.Limit) !?[:0]u8 {
-        return std.Io.Dir.cwd().readFileAllocOptions(io, path, allocator, limit, .of(u8), 0) catch |err| switch (err) {
+        return std.Io.Dir.cwd().readFileAllocOptions(io, path, allocator, limit, std.mem.Alignment.of(u8), 0) catch |err| switch (err) {
             error.FileNotFound => return null,
             else => return err,
         };
@@ -136,16 +136,16 @@ test "exists and readOptional treat a missing file as an answer" {
     const path = try std.Io.Dir.path.join(allocator, &.{ root, "a.txt" });
 
     try std.testing.expect(!try File.exists(io, path));
-    try std.testing.expectEqual(null, try File.readOptional(allocator, io, path, .limited(64)));
-    try std.testing.expectEqual(null, try File.readOptionalZ(allocator, io, path, .limited(64)));
+    try std.testing.expectEqual(null, try File.readOptional(allocator, io, path, std.Io.Limit.limited(64)));
+    try std.testing.expectEqual(null, try File.readOptionalZ(allocator, io, path, std.Io.Limit.limited(64)));
 
     try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "hello" });
     try std.testing.expect(try File.exists(io, path));
-    try std.testing.expectEqualStrings("hello", (try File.readOptional(allocator, io, path, .limited(64))).?);
-    const terminated = (try File.readOptionalZ(allocator, io, path, .limited(64))).?;
+    try std.testing.expectEqualStrings("hello", (try File.readOptional(allocator, io, path, std.Io.Limit.limited(64))).?);
+    const terminated = (try File.readOptionalZ(allocator, io, path, std.Io.Limit.limited(64))).?;
     try std.testing.expectEqualStrings("hello", terminated);
     try std.testing.expectEqual(0, terminated[terminated.len]);
-    try std.testing.expectError(error.StreamTooLong, File.readOptional(allocator, io, path, .limited(2)));
+    try std.testing.expectError(error.StreamTooLong, File.readOptional(allocator, io, path, std.Io.Limit.limited(2)));
 }
 
 test "createParentDir creates every missing directory above a path" {
@@ -182,8 +182,8 @@ test "copyTree copies files and links, leaving out skipped names at any depth" {
 
     const dest = try std.Io.Dir.path.join(allocator, &.{ root, "dest" });
     try File.copyTree(allocator, io, try std.Io.Dir.path.join(allocator, &.{ root, "src" }), dest, &.{".git"});
-    try std.testing.expectEqualStrings("b", try tmp.dir.readFileAlloc(io, "dest/a/b.txt", allocator, .limited(8)));
-    try std.testing.expectEqualStrings("top", try tmp.dir.readFileAlloc(io, "dest/top.txt", allocator, .limited(8)));
+    try std.testing.expectEqualStrings("b", try tmp.dir.readFileAlloc(io, "dest/a/b.txt", allocator, std.Io.Limit.limited(8)));
+    try std.testing.expectEqualStrings("top", try tmp.dir.readFileAlloc(io, "dest/top.txt", allocator, std.Io.Limit.limited(8)));
     try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "dest/.git", .{}));
     try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "dest/a/.git", .{}));
     if (links) {

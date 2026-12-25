@@ -1,35 +1,39 @@
 const std = @import("std");
 const mod = @import("module.zig");
+const zigbuildx = @import("../module.zig");
 
-/// How `Ipa.add` signs the bundle, through zigcodesign: an identity's
-/// certificate and key from files (never a keychain), the provisioning
-/// profile it embeds, and the entitlements; or, with `store`, the identity
-/// and profile zigcodesign reads from the zigsecrets store `zigcodesign
-/// configure` set up. With neither the bundle is signed ad hoc, as a
+/// How `Ipa.add` signs the bundle: an identity's certificate and key from
+/// files, the provisioning profile it embeds, and the
+/// entitlements; or, with `store`, the identity and profile read from a
+/// zigsecrets store. With neither (`.{}`) the bundle is signed ad hoc, as a
 /// Simulator runs it, with the entitlements still applied.
+///
+/// zigcodesign signs, linked into the host tool from its checkout beside the
+/// package (`../zigcodesign`, with `../zigcrypto`, `../zigsecrets` and
+/// `../zigstorage`): no program is run and none need be installed.
 pub const IpaSigning = struct {
     const Self = @This();
-    /// The `zigcodesign` program: a name on `PATH`, or a path from the package root.
-    zigcodesign: []const u8,
     /// The identity's certificate, DER (as Apple issues it) or PEM; null with `key` for ad hoc.
     /// This and the other paths here are absolute or from the package root.
     certificate: ?[]const u8 = null,
-    /// The identity's private key, PKCS#8 PEM; null with `certificate` for ad hoc.
+    /// The identity's private key, unencrypted PKCS#8 PEM; null with `certificate` for ad hoc.
     key: ?[]const u8 = null,
     /// The provisioning profile, embedded as `embedded.mobileprovision`, whose
     /// entitlements are signed in unless `entitlements` names others; null for none.
     profile: ?[]const u8 = null,
     /// An entitlements plist signed in instead of the profile's; null for the profile's, or none.
     entitlements: ?[]const u8 = null,
-    /// Sign with the identity and profile from zigcodesign's configured
-    /// zigsecrets store (`~/.config/codesign/config.zon`) instead of files:
-    /// the App Store identity for a device, and the profile of the store's app
-    /// whose bundle ID is `IpaOptions.identifier`, which zigcodesign embeds.
+    /// A zigsecrets store (`.zsec`) to sign from instead of files: the App
+    /// Store identity, and the profile of the store's app whose bundle ID is
+    /// `IpaOptions.identifier`, which is embedded. The access token that reads
+    /// it is the one this Mac's login keychain keeps for that bundle ID
+    /// (ZigSecrets' Use with Touch ID), read once the Mac's owner approves by
+    /// Touch ID or their login password; the team is the one it covers.
     /// `certificate`, `key` and `profile` stay null, and `entitlements` is
-    /// required: the profile's are never signed in from the store. A missing
-    /// store fails the build (`zigcodesign sign --from-store`), never signing ad hoc.
-    store: bool = false,
-    /// With `store`: the development identity and profile instead (`zigcodesign sign --development`).
+    /// required: the profile's are never signed in from the store. With no
+    /// token kept, one revoked, or an owner who declines, the build fails, never signing ad hoc.
+    store: ?[]const u8 = null,
+    /// With `store`: the development identity and profile instead.
     development: bool = false,
 };
 
@@ -49,7 +53,7 @@ pub const IpaOptions = struct {
     /// whose stated minimum (`aarch64-tvos.26.0`) is `MinimumOSVersion`.
     exe: *std.Build.Step.Compile,
     /// Files placed in the bundle under their names (a bundle is flat: no `Resources/`).
-    files: []const mod.platform.AppFile = &.{},
+    files: []const zigbuildx.platform.AppFile = &.{},
     /// Raw `<key>…</key>` lines added at the end of `Info.plist`'s dictionary.
     plist_extra: []const u8 = "",
     /// An asset catalog (`.xcassets`) compiled into `Assets.car` by `actool`, its icon keys merged into `Info.plist`; null for none.
@@ -58,6 +62,11 @@ pub const IpaOptions = struct {
     app_icon: []const u8 = "",
     /// How the bundle is signed; null leaves it unsigned (a Simulator `.app` to sign later).
     signing: ?IpaSigning = null,
+    /// Upload the `.ipa` to App Store Connect, for TestFlight, once it is
+    /// signed: validated first, with the App Store Connect key of the store
+    /// `signing` names, under the same approval, which is then always asked for.
+    /// Every build with this set uploads, so give it an option of its own (`-Dupload`).
+    upload: bool = false,
 };
 
 /// Where `Ipa.add` puts what it builds.
@@ -74,8 +83,9 @@ pub const IpaOutput = struct {
 /// The host tool's `ipa` command does the work while the build runs: it lays
 /// out `<name>.app`, writes `Info.plist` with the keys Xcode adds (the SDK's
 /// and Xcode's versions, read from `xcrun` and `xcodebuild`), compiles the
-/// asset catalog with `actool`, embeds the provisioning profile, signs with
-/// zigcodesign, and zips `Payload/<name>.app` into the `.ipa`. It needs a Mac
+/// asset catalog with `actool`, embeds the provisioning profile, signs in
+/// process with zigcodesign's module, and zips `Payload/<name>.app` into the `.ipa`,
+/// which it uploads when asked. It needs a Mac
 /// with Xcode; elsewhere the step fails saying so.
 pub const Ipa = struct {
     const Self = @This();
@@ -98,7 +108,11 @@ pub const Ipa = struct {
     pub fn add(b: *std.Build, options: IpaOptions) IpaOutput {
         const target = options.exe.root_module.resolved_target orelse b.graph.host;
         const platform = mod.IpaPlatform.of(target.result);
-        const run = b.addRunArtifact(mod.deps.ToolArtifact.add(b));
+        // Only a build that signs compiles the tool zigcodesign is linked into, and needs its checkout.
+        const checkouts = if (options.signing != null) mod.SigningCheckouts.folder(b) catch |err| std.process.fatal("cannot resolve the package root [{any}]", .{err}) else null;
+        const unsignable = if (checkouts) |folder| Self.signerProblem(b, options.name, folder) catch @panic("OOM") else null;
+        const run = b.addRunArtifact(if (checkouts != null and unsignable == null) zigbuildx.deps.ToolArtifact.addSigning(b, checkouts.?) else zigbuildx.deps.ToolArtifact.add(b));
+        if (unsignable) |message| run.step.dependOn(&b.addFail(message).step);
         run.setName(b.fmt("ipa {s}", .{options.name}));
         // The signing paths are plain arguments, resolved by the tool: from the package root, wherever `zig build` runs.
         run.setCwd(b.path("."));
@@ -109,7 +123,7 @@ pub const Ipa = struct {
         // The command, then where it writes: `zigbuildx ipa <out> …`.
         run.addArg(Self.command_name);
         const out = run.addOutputDirectoryArg2(b.fmt("{s}-bundle", .{options.name}), .{});
-        const version = mod.platform.App.bundleVersion(options.version) orelse options.version;
+        const version = zigbuildx.platform.App.bundleVersion(options.version) orelse options.version;
         const build_number = if (options.build_number.len != 0) options.build_number else version;
         run.addArgs(&.{
             b.fmt("--name={s}", .{options.name}),
@@ -117,7 +131,7 @@ pub const Ipa = struct {
             b.fmt("--version={s}", .{version}),
             b.fmt("--build={s}", .{build_number}),
             b.fmt("--platform={s}", .{if (platform) |known| known.sdkName() else "none"}),
-            b.fmt("--min={s}", .{mod.platform.App.osVersionMin(b.allocator, target.query) catch @panic("OOM") orelse ""}),
+            b.fmt("--min={s}", .{zigbuildx.platform.App.osVersionMin(b.allocator, target.query) catch @panic("OOM") orelse ""}),
         });
         run.addFileArg2(options.exe.getEmittedBin(), .{ .prefix = "--exe=" });
         for (options.files) |file| run.addFileArg2(file.path, .{ .prefix = b.fmt("--file={s}=", .{file.name}) });
@@ -129,19 +143,33 @@ pub const Ipa = struct {
         const device = if (platform) |known| !known.isSimulator() else false;
         const packs_ipa = if (options.signing) |signing| Self.signs(signing) and device else false;
         if (options.signing) |signing| {
-            run.addArg(b.fmt("--zigcodesign={s}", .{signing.zigcodesign}));
+            run.addArg("--sign");
             if (signing.certificate) |path| run.addArg(b.fmt("--certificate={s}", .{path}));
             if (signing.key) |path| run.addArg(b.fmt("--key={s}", .{path}));
             if (signing.profile) |path| run.addArg(b.fmt("--profile={s}", .{path}));
             if (signing.entitlements) |path| run.addArg(b.fmt("--entitlements={s}", .{path}));
-            if (signing.store) run.addArg("--store");
+            if (signing.store) |path| run.addArg(b.fmt("--store={s}", .{path}));
             if (signing.development) run.addArg("--development");
         }
         if (packs_ipa) run.addArg("--ipa");
+        if (options.upload) run.addArg("--upload");
         return .{
             .app = out.path(b, b.fmt("{s}.app", .{options.name})),
             .ipa = if (packs_ipa) out.path(b, b.fmt("{s}.ipa", .{options.name})) else null,
         };
+    }
+
+    /// Describes the checkout signing needs and cannot find, as the build's failure message.
+    ///
+    /// - `b`: The build graph.
+    /// - `name`: The app's name.
+    /// - `parent`: The folder the checkouts are in.
+    /// - Returns: The message, or null when every checkout is there; allocation errors.
+    fn signerProblem(b: *std.Build, name: []const u8, parent: []const u8) !?[]const u8 {
+        const checkout = try mod.SigningCheckouts.missing(b.allocator, b.graph.io, parent) orelse return null;
+        // A cached configure would keep the failure: run again once the folder's contents change.
+        b.dependOnDirectoryContents(b.graph.cwdRelativePath(parent));
+        return try b.allocator.print("{s}: signing links zigcodesign from its checkout, and {s}{c}{s} is missing; clone it there", .{ name, parent, std.Io.Dir.path.sep, checkout });
     }
 
     /// Reports whether signing uses an identity, rather than signing ad hoc.
@@ -149,7 +177,7 @@ pub const Ipa = struct {
     /// - `signing`: How the bundle is signed.
     /// - Returns: `true` when it names a certificate and a key, or signs from the store.
     fn signs(signing: IpaSigning) bool {
-        return signing.store or (signing.certificate != null and signing.key != null);
+        return signing.store != null or (signing.certificate != null and signing.key != null);
     }
 
     /// Describes the first thing wrong with `options`, as the build's failure message.
@@ -160,25 +188,29 @@ pub const Ipa = struct {
     /// - `query`: The target as asked for.
     /// - Returns: The message, or null when nothing is wrong; allocation errors.
     fn problem(allocator: std.mem.Allocator, options: IpaOptions, platform: ?mod.IpaPlatform, query: std.Target.Query) !?[]u8 {
-        if (try mod.platform.App.bundleProblem(allocator, options.name, options.identifier, options.version)) |message| return message;
+        if (try zigbuildx.platform.App.bundleProblem(allocator, options.name, options.identifier, options.version)) |message| return message;
         if (options.build_number.len != 0 and !Self.isPlainVersion(options.build_number)) return try allocator.print("{s}: build_number \"{s}\" must be one to three numbers", .{ options.name, options.build_number });
         const known = platform orelse return try allocator.print("{s}: an .ipa needs an iOS or tvOS target (aarch64-tvos.26.0, aarch64-ios.18.0-simulator)", .{options.name});
-        if (try mod.platform.App.osVersionMin(allocator, query) == null) return try allocator.print("{s}: the target states no minimum {s} (-Dtarget=aarch64-{s}.26.0)", .{ options.name, if (known.isTv()) "tvOS" else "iOS", if (known.isTv()) "tvos" else "ios" });
+        if (try zigbuildx.platform.App.osVersionMin(allocator, query) == null) return try allocator.print("{s}: the target states no minimum {s} (-Dtarget=aarch64-{s}.26.0)", .{ options.name, if (known.isTv()) "tvOS" else "iOS", if (known.isTv()) "tvos" else "ios" });
         for (options.files) |file| {
-            if (try mod.platform.App.bundleFileProblem(allocator, options.name, file.name)) |message| return message;
+            if (try zigbuildx.platform.App.bundleFileProblem(allocator, options.name, file.name)) |message| return message;
             // `--file=<name>=<path>` ends the name at its first `=`.
             if (std.mem.findScalar(u8, file.name, '=') != null) return try allocator.print("{s}: bundle file name \"{s}\" must not hold '='", .{ options.name, file.name });
             if (Self.isReservedName(options.name, file.name)) return try allocator.print("{s}: bundle file name \"{s}\" is the bundle's own (the executable, {s})", .{ options.name, file.name, Self.reserved_list });
         }
         if (options.app_icon.len != 0 and options.assets == null) return try allocator.print("{s}: app_icon names a set in assets, which is null", .{options.name});
+        if (options.upload and (options.signing == null or options.signing.?.store == null)) return try allocator.print("{s}: an upload needs signing from a store, whose App Store Connect key it uploads with", .{options.name});
+        if (options.upload and options.signing.?.development) return try allocator.print("{s}: an upload takes an app signed for the App Store, never for development", .{options.name});
         const signing = options.signing orelse return null;
-        if (signing.zigcodesign.len == 0) return try allocator.print("{s}: signing names no zigcodesign program", .{options.name});
+        // An empty path (an option left unset) reads as none in the tool, which would sign ad hoc.
+        const paths = [_]struct { []const u8, ?[]const u8 }{ .{ "certificate", signing.certificate }, .{ "key", signing.key }, .{ "profile", signing.profile }, .{ "entitlements", signing.entitlements }, .{ "store", signing.store } };
+        for (paths) |named| if (named[1]) |path| if (path.len == 0) return try allocator.print("{s}: signing names an empty {s} path; leave it null for none", .{ options.name, named[0] });
         if ((signing.certificate == null) != (signing.key == null)) return try allocator.print("{s}: an identity needs both its certificate and its key", .{options.name});
         if (known.isSimulator() and Self.signs(signing)) return try allocator.print("{s}: a Simulator build is signed ad hoc, never with an identity", .{options.name});
         if (signing.profile != null and !Self.signs(signing)) return try allocator.print("{s}: a provisioning profile needs the identity it was made for", .{options.name});
-        if (signing.store and (signing.certificate != null or signing.key != null or signing.profile != null)) return try allocator.print("{s}: signing from the store takes no certificate, key or profile; zigcodesign reads them", .{options.name});
-        if (signing.store and signing.entitlements == null) return try allocator.print("{s}: signing from the store needs entitlements; the profile's are never signed in from it", .{options.name});
-        if (signing.development and !signing.store) return try allocator.print("{s}: development names the store's development identity, so it needs store", .{options.name});
+        if (signing.store != null and (signing.certificate != null or signing.key != null or signing.profile != null)) return try allocator.print("{s}: signing from the store takes no certificate, key or profile; they are read from it", .{options.name});
+        if (signing.store != null and signing.entitlements == null) return try allocator.print("{s}: signing from the store needs entitlements; the profile's are never signed in from it", .{options.name});
+        if (signing.development and signing.store == null) return try allocator.print("{s}: development names the store's development identity, so it needs store", .{options.name});
         return null;
     }
 
@@ -200,7 +232,7 @@ pub const Ipa = struct {
     /// - `text`: The text.
     /// - Returns: `true` when it is.
     fn isPlainVersion(text: []const u8) bool {
-        const numbers = mod.platform.App.bundleVersion(text) orelse return false;
+        const numbers = zigbuildx.platform.App.bundleVersion(text) orelse return false;
         return numbers.len == text.len;
     }
 };
@@ -208,57 +240,82 @@ pub const Ipa = struct {
 // -----------------------------------------------------------------------------
 // Unit Tests
 
-/// Returns options for the checks, which never read the executable.
-///
-/// - Returns: The options.
-fn testOptions() IpaOptions {
-    // SAFETY: the checks under test never read `exe`.
-    return .{ .name = "Hello", .identifier = "com.example.hello", .version = "1.2.0", .exe = undefined };
-}
+/// What the checks are given.
+const TestIpa = struct {
+    const Self = @This();
+
+    /// Returns options for the checks, which never read the executable.
+    ///
+    /// - Returns: The options.
+    fn options() IpaOptions {
+        // SAFETY: the checks under test never read `exe`.
+        return .{ .name = "Hello", .identifier = "com.example.hello", .version = "1.2.0", .exe = undefined };
+    }
+};
 
 test "problem names the first bad option" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
     const tv: std.Target.Query = .{ .os_tag = .tvos, .os_version_min = .{ .semver = .{ .major = 26, .minor = 0, .patch = 0 } } };
-    try std.testing.expectEqual(null, try Ipa.problem(allocator, testOptions(), .appletvos, tv));
+    try std.testing.expectEqual(null, try Ipa.problem(allocator, TestIpa.options(), .appletvos, tv));
 
-    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, testOptions(), null, tv)).?, "iOS or tvOS target") != null);
-    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, testOptions(), .appletvos, .{ .os_tag = .tvos })).?, "no minimum tvOS") != null);
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, TestIpa.options(), null, tv)).?, "iOS or tvOS target") != null);
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, TestIpa.options(), .appletvos, .{ .os_tag = .tvos })).?, "no minimum tvOS") != null);
 
-    var options = testOptions();
+    var options = TestIpa.options();
     options.build_number = "202612031200+1";
     try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "build_number") != null);
     options.build_number = "202612031200";
     try std.testing.expectEqual(null, try Ipa.problem(allocator, options, .appletvos, tv));
 
-    options = testOptions();
+    options = TestIpa.options();
     options.app_icon = "AppIcon";
     try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "app_icon") != null);
 
-    options = testOptions();
-    options.signing = .{ .zigcodesign = "zigcodesign", .certificate = "cert.cer" };
+    options = TestIpa.options();
+    options.signing = .{ .certificate = "cert.cer" };
     try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "both its certificate and its key") != null);
-    options.signing = .{ .zigcodesign = "zigcodesign", .certificate = "cert.cer", .key = "key.pem", .profile = "a.mobileprovision" };
+    options.signing = .{ .certificate = "cert.cer", .key = "key.pem", .profile = "a.mobileprovision" };
     try std.testing.expectEqual(null, try Ipa.problem(allocator, options, .appletvos, tv));
     try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvsimulator, tv)).?, "Simulator build is signed ad hoc") != null);
-    options.signing = .{ .zigcodesign = "zigcodesign", .profile = "a.mobileprovision" };
+    options.signing = .{ .profile = "a.mobileprovision" };
     try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "needs the identity") != null);
-    options.signing = .{ .zigcodesign = "" };
-    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvsimulator, tv)).?, "no zigcodesign") != null);
+    // Ad hoc, with nothing named.
+    options.signing = .{};
+    try std.testing.expectEqual(null, try Ipa.problem(allocator, options, .appletvsimulator, tv));
+    options.signing = .{ .store = "", .entitlements = "app.entitlements" };
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "empty store path") != null);
+    // Never taken for an identity, then signed ad hoc.
+    options.signing = .{ .certificate = "", .key = "" };
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "empty certificate path") != null);
+    options.signing = .{ .certificate = "cert.cer", .key = "" };
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "empty key path") != null);
+    options.signing = .{ .certificate = "cert.cer", .key = "key.pem", .profile = "" };
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "empty profile path") != null);
+    options.signing = .{ .entitlements = "" };
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "empty entitlements path") != null);
     // Ad hoc with entitlements, as a Simulator build with an app group is signed.
-    options.signing = .{ .zigcodesign = "zigcodesign", .entitlements = "app.entitlements" };
+    options.signing = .{ .entitlements = "app.entitlements" };
     try std.testing.expectEqual(null, try Ipa.problem(allocator, options, .appletvsimulator, tv));
     // From the store: an identity, so a device's alone, with nothing else named.
-    options.signing = .{ .zigcodesign = "zigcodesign", .store = true, .development = true, .entitlements = "app.entitlements" };
+    options.signing = .{ .store = "../team.zsec", .development = true, .entitlements = "app.entitlements" };
     try std.testing.expectEqual(null, try Ipa.problem(allocator, options, .appletvos, tv));
     try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvsimulator, tv)).?, "Simulator build is signed ad hoc") != null);
-    options.signing = .{ .zigcodesign = "zigcodesign", .store = true };
+    options.signing = .{ .store = "../team.zsec" };
     try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "needs entitlements") != null);
-    options.signing = .{ .zigcodesign = "zigcodesign", .store = true, .profile = "a.mobileprovision" };
+    options.signing = .{ .store = "../team.zsec", .profile = "a.mobileprovision" };
     try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "takes no certificate, key or profile") != null);
-    options.signing = .{ .zigcodesign = "zigcodesign", .development = true };
+    options.signing = .{ .development = true };
     try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "needs store") != null);
+    // An upload takes the store's App Store Connect key, and an App Store identity.
+    options = TestIpa.options();
+    options.upload = true;
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "needs signing from a store") != null);
+    options.signing = .{ .store = "../team.zsec", .entitlements = "app.entitlements", .development = true };
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "never for development") != null);
+    options.signing.?.development = false;
+    try std.testing.expectEqual(null, try Ipa.problem(allocator, options, .appletvos, tv));
 }
 
 test "problem refuses a bundle file the tool cannot pass or the bundle already holds" {
@@ -266,7 +323,7 @@ test "problem refuses a bundle file the tool cannot pass or the bundle already h
     defer arena.deinit();
     const allocator = arena.allocator();
     const tv: std.Target.Query = .{ .os_tag = .tvos, .os_version_min = .{ .semver = .{ .major = 26, .minor = 0, .patch = 0 } } };
-    var options = testOptions();
+    var options = TestIpa.options();
     for ([_][]const u8{ "a=b.txt", "Info.plist", "info.PLIST", "Hello", "_CodeSignature/CodeResources", "../escape" }) |name| {
         options.files = &.{.{ .path = std.Build.LazyPath.zig_lib, .name = name }};
         try std.testing.expect(try Ipa.problem(allocator, options, .appletvos, tv) != null);

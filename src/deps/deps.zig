@@ -1,6 +1,7 @@
 const std = @import("std");
 const log = std.log.scoped(.zigbuildx_deps);
 const mod = @import("module.zig");
+const zigbuildx = @import("../module.zig");
 
 /// Walks a package's `build.zig.zon` dependencies and fetches the ones missing from disk.
 ///
@@ -179,12 +180,12 @@ pub const Deps = struct {
         const root = try std.Io.Dir.cwd().realPathFileAlloc(io, args[1], allocator);
         const name = args[2];
         // A pin written into the manifest a distribution build rewrote would be lost when `zig build dev` restores the original.
-        if (try mod.core.File.exists(io, try std.Io.Dir.path.join(allocator, &.{ root, mod.Stage.backup_name }))) {
+        if (try zigbuildx.core.File.exists(io, try std.Io.Dir.path.join(allocator, &.{ root, mod.Stage.backup_name }))) {
             log.err("build.zig.zon is rewritten for a distribution build ({s} holds the original); run zig build dev first", .{mod.Stage.backup_name});
             return error.DepsFailed;
         }
         const manifest_path = try std.Io.Dir.path.join(allocator, &.{ root, "build.zig.zon" });
-        const source = try mod.core.File.readOptionalZ(allocator, io, manifest_path, .limited(mod.Manifest.max_bytes)) orelse {
+        const source = try zigbuildx.core.File.readOptionalZ(allocator, io, manifest_path, std.Io.Limit.limited(mod.Manifest.max_bytes)) orelse {
             log.err("no build.zig.zon in {s}", .{root});
             return error.DepsFailed;
         };
@@ -210,7 +211,7 @@ pub const Deps = struct {
         // The URL keeps its form: `?ref=<ref>#<commit>` from `zig fetch --save`, or `#<ref>` from `--save-exact`.
         const save = try allocator.print("{s}={s}", .{ if (std.mem.find(u8, url, "?ref=") == null) "--save-exact" else "--save", name });
         // Every tag, so one that is no release (`v5.2.0-rc1`, `nightly`) is told from a branch.
-        const listing = mod.core.Git.remoteTags(allocator, io, root, repository) catch {
+        const listing = zigbuildx.core.Git.remoteTags(allocator, io, root, repository) catch {
             log.err("cannot list the tags of {s}", .{repository});
             return error.DepsFailed;
         };
@@ -547,7 +548,7 @@ pub const Deps = struct {
     fn appearedOnDisk(b: *std.Build, root: []const u8, missing: ?[]const u8) bool {
         const path = missing orelse return false;
         const build_zig = std.Io.Dir.path.join(b.allocator, &.{ root, path, "build.zig" }) catch return false;
-        return mod.core.File.exists(b.graph.io, build_zig) catch false;
+        return zigbuildx.core.File.exists(b.graph.io, build_zig) catch false;
     }
 
     /// Reports whether `path` is the `.path` of one of the root's `.archive` dependencies.
@@ -671,7 +672,7 @@ test "restoreManifest puts the backup back once, and reports when there is none"
     try std.testing.expect(!try Deps.restoreManifest(allocator, io, root));
     try tmp.dir.writeFile(io, .{ .sub_path = mod.Stage.backup_name, .data = "original" });
     try std.testing.expect(try Deps.restoreManifest(allocator, io, root));
-    try std.testing.expectEqualStrings("original", try tmp.dir.readFileAlloc(io, "build.zig.zon", allocator, .limited(64)));
+    try std.testing.expectEqualStrings("original", try tmp.dir.readFileAlloc(io, "build.zig.zon", allocator, std.Io.Limit.limited(64)));
     try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, mod.Stage.backup_name, .{}));
     try std.testing.expect(!try Deps.restoreManifest(allocator, io, root));
 }

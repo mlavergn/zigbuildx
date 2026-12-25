@@ -32,7 +32,7 @@ It covers three jobs:
 | `Package` | Builds installable packages from `package.zon` and the build's artifacts: a `.deb` and an `.rpm` for Linux, a `.dmg` for macOS |
 | `Platform` | Hands the program `package.zon`'s name and version and the directories it keeps its files in (`~/.local/bin`, `~/.config/<name>`, `~/.cache/<name>`), as constants and as functions that fill in the home where it runs |
 | `Install` | Says where each of a project's products installs for one user on the target's OS (an application, a binary, a login program, a daemon), from `package.zon`, and hands the program the code that finishes the path where it runs; `UserInstall` installs one there for the user running the build |
-| `Ipa` | Builds an iOS or tvOS app as Xcode would lay it out, signs it through zigcodesign, and packs its `.ipa` |
+| `Ipa` | Builds an iOS or tvOS app as Xcode would lay it out, signs it with zigcodesign, packs its `.ipa`, and can upload it to TestFlight |
 | `Android` | Builds Android native libraries against the NDK |
 | `Docs` | Includes private declarations in Zig's generated documentation, and serves the site locally |
 
@@ -41,11 +41,11 @@ It covers three jobs:
 - **Not a signer.** zigbuildx makes what a build produces, unsigned: an
   `.app` or a desktop entry, and `.deb`, `.rpm` or `.dmg` packages. The one
   exception is `Ipa`, since an iOS or tvOS app runs nowhere unsigned: it
-  signs through [zigcodesign](https://github.com/mlavergn/zigcodesign), with
-  an identity and a profile from files the build names. zigbuildx holds no
-  keys, keychain or store of its own.
-- **Not a publisher.** Notarization, uploads (App Store Connect,
-  TestFlight), release publishing, and formats that need a signer to build
+  signs with [zigcodesign](https://github.com/mlavergn/zigcodesign), linked
+  in, using an identity and a profile from files or a secrets store the
+  build names. zigbuildx holds no keys or store of its own.
+- **Not a publisher.** `Ipa` can send the app it signed to TestFlight.
+  Notarization, other uploads, release publishing, and formats that need a signer to build
   (`.pkg`, `.apk`) belong to a separate packager, which takes zigbuildx's
   output.
 - **Not tied to a project.** It knows nothing about the projects that use
@@ -65,7 +65,9 @@ It covers three jobs:
   - `App`: nothing; a macOS bundle builds on any host.
   - `Package`: nothing for `.deb` and `.rpm`, which build on any host; a
     macOS host for a `.dmg`.
-  - `Ipa`: a Mac with Xcode and the iOS or tvOS SDK; zigcodesign to sign.
+  - `Ipa`: a Mac with Xcode and the iOS or tvOS SDK. To sign,
+    the zigcodesign, zigcrypto, zigsecrets and zigstorage checkouts beside
+    your package (`../zigcodesign`); a build that does not sign needs none.
     Building the executable itself needs a Zig 0.17.1 patched for those
     platforms (`0.17.1+1`), as stock 0.17.1 does not compile them.
 
@@ -450,7 +452,7 @@ const settings = try package.configFilePath(allocator, environ_map) orelse retur
 into `<name>.app` as Xcode would lay it out: an `Info.plist` with the keys
 Xcode writes, the compiled asset catalog and its app icon, and the files
 given. Signed with an identity for a device, it also packs `<name>.ipa`,
-ready for a packager to upload. A Mac with Xcode builds it.
+which it can upload to TestFlight. A Mac with Xcode builds it.
 
 ```zig
 const out = zigbuildx.Ipa.add(b, .{
@@ -464,7 +466,6 @@ const out = zigbuildx.Ipa.add(b, .{
     .app_icon = "App Icon & Top Shelf Image", // tvOS brand assets; AppIcon on iOS
     .plist_extra = "    <key>UIApplicationSupportsIndirectInputEvents</key><true/>",
     .signing = .{
-        .zigcodesign = "zigcodesign", // on PATH, or a path
         .certificate = "../secrets/distribution.cer", // DER (as Apple issues it) or PEM
         .key = "../secrets/distribution.key.pem", // PKCS#8 PEM
         .profile = "../secrets/Hello.mobileprovision", // embedded; its entitlements are signed in
@@ -474,18 +475,37 @@ const out = zigbuildx.Ipa.add(b, .{
 ```
 
 - **Signing:** with `.certificate` and `.key` the app is signed for a
-  device. Without them it is signed ad hoc, as a Simulator runs it, with
-  `.entitlements` naming any entitlements (an app group). Without
-  `.signing` it is left unsigned.
-- **From a secrets store:** `.store = true` (with no `.certificate`, `.key`
-  or `.profile`) has zigcodesign sign with the App Store identity from the
-  zigsecrets store `zigcodesign configure` set up, and embed the profile of
-  the store's app whose bundle ID is `.identifier`; `.development = true`
-  takes the development identity and profile instead. Nothing is read into
-  the build: zigcodesign reads the store itself, and with none configured the
-  build fails rather than signing ad hoc. `.entitlements` is required: the
-  profile's are never signed in from the store.
-- **Profiles:** a profile made for another app fails the build. A wildcard
+  device. Without them (`.signing = .{}`) it is signed ad hoc, as a
+  Simulator runs it, with `.entitlements` naming any entitlements (an app
+  group). Without `.signing` it is left unsigned. An identity that cannot
+  sign fails the build, never signing ad hoc instead: a key that cannot be
+  read, such as an encrypted one (`openssl pkcs8 -topk8 -nocrypt` converts
+  it), a key that is not the certificate's, or a certificate out of date.
+- **zigcodesign is linked in,** compiled from `../zigcodesign` the first time
+  a build signs (under half a minute): there is no program to install or
+  configure. It is whatever that checkout holds, not a pinned version.
+- **From a secrets store:** `.store = "/path/to/team.zsec"` (with no
+  `.certificate`, `.key` or `.profile`) signs with the App Store identity in
+  that zigsecrets store, and embeds the profile of the store's app whose
+  bundle ID is `.identifier`; `.development = true` takes the development
+  identity and profile instead. In ZigSecrets, turn on a token's **Use with
+  Touch ID** for the bundle ID once; every signed build then asks for Touch ID
+  or your login password, and is given no token or key. macOS also asks once
+  whether the signing tool may read the token (**Always Allow**): once for all
+  your projects, and again when the tool changes. Unlocking the Mac with Touch
+  ID in the last 5 minutes counts as approval. With no token kept, or no
+  approval, the build fails rather than signing ad hoc. `.entitlements` is
+  required: the profile's are never signed in from the store. Someone must be
+  at the Mac, so a build server signs from files.
+- **To TestFlight:** `.upload = true`, with `.store`, validates the `.ipa` and
+  uploads it with the store's App Store Connect key, under the same approval,
+  which is then always asked for. Every build with it set uploads, so give it
+  an option of its own (`-Dupload`). Only an upload Apple's tool says
+  succeeded passes. That tool reads the key from a file, which is yours alone
+  and is deleted when it is done or you press Ctrl-C; one left by a crash is
+  deleted by your next upload.
+- **Profiles:** a profile that is made for another app, has expired or does
+  not hold the signing certificate fails the build. A wildcard
   profile (`TEAM.*`) is accepted, and the app is signed with its own
   identifier in place of the wildcard, as Xcode does.
 - **Paths:** the signing paths are absolute or from the package root,
@@ -497,7 +517,9 @@ const out = zigbuildx.Ipa.add(b, .{
   build number; a target that is not iOS or tvOS, or states no minimum; a
   Simulator build given an identity, a profile without one, or half an
   identity; `.store` with a certificate, key or profile, or without
-  `.entitlements`, or `.development` without `.store`; an empty `.zigcodesign`; an `.app_icon` without `.assets`; a
+  `.entitlements`, or `.development` without `.store`; `.upload` without
+  `.store`, or with `.development`; an empty signing path (use `null` for
+  none); an `.app_icon` without `.assets`; a
   file named with `=`, or named like something the bundle already holds
   (the executable, `Info.plist`, `embedded.mobileprovision`,
   `_CodeSignature`, `Assets.car`, in any case).

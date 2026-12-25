@@ -1,5 +1,6 @@
 const std = @import("std");
 const mod = @import("module.zig");
+const zigbuildx = @import("../module.zig");
 
 /// A product's entry in `package.zon` and its install directory for the
 /// target's OS, or why there is none: what `Install.resolve` and
@@ -8,7 +9,7 @@ pub const InstallLookup = struct {
     const Self = @This();
 
     /// The product, from `package.zon`; null with `problem`.
-    product: ?mod.packaging.PackageProduct = null,
+    product: ?zigbuildx.packaging.PackageProduct = null,
     /// Its directory for the target's OS, `~`, `%LOCALAPPDATA%` and
     /// `%USERPROFILE%` still to fill in; null with `problem`.
     directory: ?[]const u8 = null,
@@ -23,10 +24,10 @@ pub const InstallLookup = struct {
     /// - Returns: The product and its directory, or the problem.
     pub fn find(b: *std.Build, options: mod.InstallOptions) Self {
         // SAFETY: loadInfo sets it whenever it returns no problem, the only case that reads it.
-        var info: mod.packaging.PackageInfo = undefined;
-        if (mod.packaging.Package.loadInfo(b, &info) catch @panic("OOM")) |message| return .{ .problem = message };
+        var info: zigbuildx.packaging.PackageInfo = undefined;
+        if (zigbuildx.packaging.Package.loadInfo(b, &info) catch @panic("OOM")) |message| return .{ .problem = message };
         const product = info.product(options.name) orelse {
-            return .{ .problem = b.fmt("{s}: no products entry is named \"{s}\"", .{ mod.packaging.PackageInfo.file_name, options.name }) };
+            return .{ .problem = b.fmt("{s}: no products entry is named \"{s}\"", .{ zigbuildx.packaging.PackageInfo.file_name, options.name }) };
         };
         const os = options.target.result.os.tag;
         const directory = (Self.directoryFor(b.allocator, &info, product, os) catch @panic("OOM")) orelse {
@@ -42,11 +43,11 @@ pub const InstallLookup = struct {
     /// - `product`: The product.
     /// - `os`: The target's OS.
     /// - Returns: The directory, `~`, `%LOCALAPPDATA%` and `%USERPROFILE%` still to fill in, or null for an OS the layout does not cover; allocation errors.
-    pub fn directoryFor(allocator: std.mem.Allocator, info: *const mod.packaging.PackageInfo, product: mod.packaging.PackageProduct, os: std.Target.Os.Tag) !?[]u8 {
+    pub fn directoryFor(allocator: std.mem.Allocator, info: *const zigbuildx.packaging.PackageInfo, product: zigbuildx.packaging.PackageProduct, os: std.Target.Os.Tag) !?[]u8 {
         const layout = mod.InstallLayout.default;
         // Linux's applications share `bin` with commands; macOS's and Windows' have places of their own.
         const moved = info.paths.bin.len != 0 and (product.type == .binary or (product.type == .application and os == .linux));
-        if (moved and layout.template(product.type, os) != null) return try mod.packaging.PackagePaths.fill(allocator, info.paths.bin, info.product_slug, info.name, os == .windows);
+        if (moved and layout.template(product.type, os) != null) return try zigbuildx.packaging.PackagePaths.fill(allocator, info.paths.bin, info.product_slug, info.name, os == .windows);
         return layout.directory(allocator, product.type, os, product.name, info.productFolder());
     }
 };
@@ -58,12 +59,12 @@ test "directoryFor moves binaries and Linux's applications to package.zon's bin"
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const moved = mod.packaging.PackageInfo{ .name = "acme", .product_slug = "acme", .paths = .{ .bin = "~/tools/{product_slug}/bin" } };
-    const plain = mod.packaging.PackageInfo{ .name = "acme", .product_slug = "acme" };
-    const app = mod.packaging.PackageProduct{ .name = "Acme", .type = .application };
-    const cli = mod.packaging.PackageProduct{ .name = "acmectl", .type = .binary };
-    const daemon = mod.packaging.PackageProduct{ .name = "acmed", .type = .daemon };
-    const cases = [_]struct { *const mod.packaging.PackageInfo, mod.packaging.PackageProduct, std.Target.Os.Tag, []const u8 }{
+    const moved = zigbuildx.packaging.PackageInfo{ .name = "acme", .product_slug = "acme", .paths = .{ .bin = "~/tools/{product_slug}/bin" } };
+    const plain = zigbuildx.packaging.PackageInfo{ .name = "acme", .product_slug = "acme" };
+    const app = zigbuildx.packaging.PackageProduct{ .name = "Acme", .type = .application };
+    const cli = zigbuildx.packaging.PackageProduct{ .name = "acmectl", .type = .binary };
+    const daemon = zigbuildx.packaging.PackageProduct{ .name = "acmed", .type = .daemon };
+    const cases = [_]struct { *const zigbuildx.packaging.PackageInfo, zigbuildx.packaging.PackageProduct, std.Target.Os.Tag, []const u8 }{
         .{ &moved, cli, .linux, "~/tools/acme/bin" },
         .{ &moved, cli, .windows, "~\\tools\\acme\\bin" },
         .{ &moved, app, .linux, "~/tools/acme/bin" },

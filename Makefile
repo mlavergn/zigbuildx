@@ -12,7 +12,7 @@
 
 .DEFAULT_GOAL := all
 
-.PHONY: all validate build test cross vendor tag clean
+.PHONY: all validate build test signing cross vendor tag clean
 
 # ---------------------------------------------
 # Configuration
@@ -52,6 +52,12 @@ build:
 # Run the unit test suite.
 test:
 	$(ZIG) build test --summary all
+
+# Test the signing tool, which links zigcodesign from the checkouts beside this one.
+#
+# Not part of validate: the rest of zigbuildx builds and tests without them.
+signing:
+	$(ZIG) build test-signing -Dsigning-checkouts="$$(cd .. && pwd)" --summary all
 
 # Compile the suite and the host tool for CROSS_TARGETS, without running them.
 #

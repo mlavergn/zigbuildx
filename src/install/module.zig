@@ -23,17 +23,6 @@ pub const UserInstallOptions = @import("user_install.zig").UserInstallOptions;
 /// The host tool's `install-user` command, which `UserInstall` runs.
 pub const UserInstallRun = @import("user_install_run.zig").UserInstallRun;
 
-// Other folders, for this folder's files.
-
-/// Generic helpers: `File`.
-pub const core = @import("../module.zig").core;
-/// Dependencies, for the host tool's artifact: `ToolArtifact`.
-pub const deps = @import("../module.zig").deps;
-/// Installable packages and `package.zon`: `Package`, `PackageInfo`, `PackageProduct`.
-pub const packaging = @import("../module.zig").packaging;
-/// Target platforms and the app: `App`, `AppBundle`.
-pub const platform = @import("../module.zig").platform;
-
 test {
     std.testing.refAllDecls(@This());
 }

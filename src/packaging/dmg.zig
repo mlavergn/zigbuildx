@@ -1,6 +1,6 @@
 const std = @import("std");
 const log = std.log.scoped(.zigbuildx_dmg);
-const mod = @import("module.zig");
+const zigbuildx = @import("../module.zig");
 const builtin = @import("builtin");
 
 /// Writes a plain macOS disk image: an `.app` and a link to `/Applications` to drag it onto.
@@ -36,13 +36,13 @@ pub const Dmg = struct {
         try cwd.deleteTree(io, stage);
         try cwd.createDirPath(io, stage);
         defer cwd.deleteTree(io, stage) catch |err| log.warn("cannot remove {s} [{any}]", .{ stage, err });
-        try mod.core.Process.run(allocator, io, &.{ ditto, app, try std.Io.Dir.path.join(allocator, &.{ stage, std.Io.Dir.path.basename(app) }) });
+        try zigbuildx.core.Process.run(allocator, io, &.{ ditto, app, try std.Io.Dir.path.join(allocator, &.{ stage, std.Io.Dir.path.basename(app) }) });
         try cwd.symLink(io, "/Applications", try std.Io.Dir.path.join(allocator, &.{ stage, applications_link }), .{ .is_directory = true });
         cwd.deleteFile(io, out) catch |err| switch (err) {
             error.FileNotFound => {},
             else => return err,
         };
-        try mod.core.Process.run(allocator, io, &.{ hdiutil, "create", "-quiet", "-volname", volume_name, "-srcfolder", stage, "-ov", "-format", format, out });
+        try zigbuildx.core.Process.run(allocator, io, &.{ hdiutil, "create", "-quiet", "-volname", volume_name, "-srcfolder", stage, "-ov", "-format", format, out });
     }
 };
 

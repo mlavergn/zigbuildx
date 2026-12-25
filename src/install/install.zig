@@ -1,5 +1,6 @@
 const std = @import("std");
 const mod = @import("module.zig");
+const zigbuildx = @import("../module.zig");
 
 /// What `Install.resolve` looks up.
 pub const InstallOptions = struct {
@@ -28,7 +29,7 @@ pub const Install = struct {
     pub const path_source = @embedFile(path_file_name);
 
     /// The product, from `package.zon`; null with `problem`.
-    product: ?mod.packaging.PackageProduct = null,
+    product: ?zigbuildx.packaging.PackageProduct = null,
     /// Its directory for the target's OS, `~`, `%LOCALAPPDATA%` and
     /// `%USERPROFILE%` still to fill in; null with `problem`.
     directory: ?[]const u8 = null,

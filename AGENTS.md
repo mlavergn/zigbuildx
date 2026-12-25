@@ -22,7 +22,12 @@ imported from other projects' `build.zig` instead of copied into each one.
   runners on macOS, Linux and Windows. Host-specific behaviour is a runtime
   branch on `b.graph.host`, so a Windows-only mistake compiles on macOS;
   `make cross` catches it.
-- **No dependencies.** `build.zig.zon` `.dependencies` stays empty.
+- **No dependencies but zigcodesign, for signing.** `build.zig.zon`
+  `.dependencies` stays empty. `Ipa` links zigcodesign's module into a
+  second host tool from its checkout beside the consumer
+  (`SigningCheckouts`), only in a build that signs; every other build
+  compiles and needs none of it (decided 2026-12-25, the owner's call: a
+  linked module, never a program that is run).
 - **Unsigned output, one signed app, no releases.** `App` makes the app,
   laid out as its platform runs it (a `.app`, a desktop entry); `Package`
   wraps what the build makes in an unsigned `.deb`, `.rpm` or `.dmg`.
@@ -31,11 +36,13 @@ imported from other projects' `build.zig` instead of copied into each one.
   which takes zigbuildx's output. 4.0.0 removed `Pkg` and `Apk`; 7.2.0
   brought the formats back as `Package`. The one signed output is `Ipa`
   (7.4.0, at an owner's request), since an iOS or tvOS app runs nowhere
-  unsigned. It signs only by running zigcodesign, a program the consumer
-  names, with an identity, profile and entitlements from files the
-  consumer names: zigbuildx holds no key, reads no keychain, keeps no
-  store, and uploads nothing (App Store Connect and TestFlight stay the
-  packager's).
+  unsigned. It signs in process with zigcodesign's module, with an
+  identity, profile and entitlements from files, or a zigsecrets store,
+  the consumer names: zigbuildx keeps no key and no store. From the
+  keychain it takes only the token that reads that store, through
+  zigcodesign, once the Mac's owner approves. The one upload is that
+  app's `.ipa` to App Store Connect, when asked (`IpaOptions.upload`;
+  both 2026-12-25, the owner's call).
 - **It is a base module.** Never name a project that depends on zigbuildx,
   in code, docs or examples: zigbuildx knows nothing about its consumers.
   Use generic names (`../mylib`, `../a`) in examples.
@@ -54,6 +61,12 @@ imported from other projects' `build.zig` instead of copied into each one.
   --deny-warnings` over `build.zig` and `ZIG_DIRS`
   (default `src cli web`; only `src/` exists). Add new source roots to
   `ZIG_DIRS`.
+- `make signing`: the signing tool's tests (`src/packaging/ipa_sign.zig`),
+  which need the checkouts at `../`: `zig build test-signing
+  -Dsigning-checkouts=<their folder>`. Not part of `test` or `validate`,
+  which run without them; run it after changing `Ipa`, `IpaRun`, `IpaSign`
+  or `SigningCheckouts`, or when zigcodesign's API or a checkout's
+  `build.zig` changes.
 - `make tag`: tags `v<.version>` and pushes it; `zigbuildx-pin` finds
   releases by that tag.
 - `make vendor`: the test "vendor end to end" in `src/deps/vendor.zig`, which
@@ -118,7 +131,14 @@ zig fetch --save=zigbuildx ../zigbuildx   # from the scratch package
   `codesign --verify --strict -vv`, `codesign -d --entitlements -`, and
   `xcrun simctl install` on a booted Simulator; for `aarch64-tvos.26.0` with
   a throwaway identity (`zigcodesign generate-self-signed-certificate
-  --profile apple-distribution --pem-filename …`), `unzip -l` the `.ipa`
+  --profile apple-distribution --pem-filename …`), and from a throwaway
+  store whose token is kept for the bundle ID (`TestPlace` in
+  `ipa_sign.zig` shows what the store holds; zigsecrets'
+  `SigningToken.save` keeps the token, `remove` it after), approved,
+  declined and with none kept (symlinks to the checkouts
+  beside the consumer do, and without them the step must name the one
+  missing, then work once it is there; search `.zig-cache` for the token
+  afterwards), `unzip -l` the `.ipa`
   (`Payload/<name>.app/…` only), `codesign -dvv`, the `DT…` keys, and
   `otool -l` for `LC_ENCRYPTION_INFO_64` (Zig's linker writes it,
   `cryptid 0`). Keep the scratch package under a path with a space, give it
@@ -155,9 +175,10 @@ build.zig              the public surface: re-exports Deps, Git, Xcode, Swift,
                        PackageInfo, PackageProduct, Install, InstallOptions,
                        InstallType, UserInstall, UserInstallOptions, Ipa, IpaOptions, IpaSigning, IpaOutput
                        and Docs;
-                       installs the host tool
+                       installs the host tool (and, with `-Dsigning-checkouts`, the signing tool)
 src/module.zig         the barrel the tests compile: each folder as a namespace
 src/tool.zig           Tool: the host tool's main and command dispatch
+src/signing_tool.zig   the signing tool's main: `ipa` with zigcodesign linked in (not in the barrel)
 src/deps/              dependencies, distribution builds and vendoring
   deps.zig             Deps: the entry points (clone, sync, update, pin, restore)
   sync.zig             Sync: one run over the manifests, siblings and worktrees
@@ -201,7 +222,15 @@ src/packaging/         installable packages of what the build makes
                        (IpaOptions, IpaSigning, IpaOutput beside it)
   ipa_platform.zig     IpaPlatform: iphoneos/…/appletvsimulator and their names
   ipa_run.zig          IpaRun: the host tool's `ipa` command, by Apple's tools
-                       and zigcodesign
+                       and the signer it is given
+  ipa_signer.zig       IpaSigner: that signer's functions, as `IpaRun` calls them
+  ipa_signature.zig    IpaSignature: a bundle and what signs it, handed to the signer
+  ipa_upload.zig       IpaUpload: an `.ipa` to App Store Connect, by `altool`
+                       (IpaUploadKey beside it)
+  ipa_sign.zig         IpaSign: the IpaSigner over zigcodesign's module (signing
+                       tool alone, not in the barrel)
+  signing_checkouts.zig SigningCheckouts: finds zigcodesign's checkouts and makes
+                       the module the signing tool links
 src/install/           where a product installs for one user
   install.zig          Install: `Install.resolve`, a product's directory for the target
                        (InstallOptions beside it)
@@ -224,6 +253,8 @@ src/core/              generic helpers (see *Generic helpers stay generic*)
   file.zig             File: file-system primitives the others share
   process.zig          Process: runs a program the host tool hands work to
   rpath.zig            RPath: a special rpath added to a module once
+  secret_file.zig      SecretFile: a secret another program reads from a file, removed
+                       however the process ends
 src/testing/
   test_tree.zig        TestTree: git repositories and a consumer, for the tests
   zip_builder.zig      ZipBuilder: in-memory zips for the tests
@@ -235,18 +266,21 @@ One struct per file (B.2.a): a type stays beside the primary struct only
 when that struct is its sole user (`Release`, `Command`, `Xcframework`,
 `AppBundle`), and anything two structs share gets a file of its own.
 
-Each folder has a `module.zig` barrel (B.1.a), and every file imports its own
-folder's as `mod` (B.4.b), never another folder's or a sibling file. A
-folder's barrel re-exports its own types, so code reads `mod.Sync` beside
-`sync.zig`; under an `// Other folders` comment it re-exports, through
-`../module.zig`, the namespaces of the other folders its files use, so code
-reads `mod.core.Git` from `deps/`. `src/module.zig` holds the namespaces
-(`core`, `deps`, `platform`, `packaging`, `install`, `docs`, `testing`), so each type is documented
-once, in its own folder's barrel. `tool.zig` stays in `src/`: it is the host
-tool's root, and Zig refuses an import above a module root's directory. A new
-folder gets a barrel, an entry here, and a namespace in `src/module.zig`; a
-file that starts using another folder's type adds that folder's namespace to
-its barrel.
+Each folder has a `module.zig` barrel (B.1.a) holding its own types alone, and
+every file imports its own folder's as `mod` (B.4.b), so code reads `mod.Sync`
+beside `sync.zig`. A file that uses another folder also imports the root
+barrel under the package's name (`const zigbuildx = @import("../module.zig");`)
+and spells the path down from it (`zigbuildx.core.Git` from `deps/`), never
+another folder's barrel, a sibling file, or a folder through `mod`.
+`src/module.zig` holds the namespaces (`core`, `deps`, `platform`,
+`packaging`, `install`, `docs`, `testing`), so each type is documented once,
+in its own folder's barrel, and `refAllDecls` on each, so its tests run. The
+flat public API B.4.b puts in the root is `build.zig`'s re-exports, as a
+consumer imports `build.zig`, never `src/module.zig`. `tool.zig` and
+`signing_tool.zig` stay in `src/`: each is a program's root, and Zig refuses
+an import above a module root's directory; there `mod` is the root barrel. A
+new folder gets a barrel, an entry here, and a namespace and a `refAllDecls`
+in `src/module.zig`.
 
 ## Architecture conventions
 
@@ -272,6 +306,13 @@ additions to ZIGSTYLE:
   omitted only for plain `void` and `noreturn`; an error union states its
   errors there (`- Returns: IO errors.`). Why a line does something
   non-obvious, such as a Zig 0.17 workaround, is a `//` comment on that line.
+- **`signing_tool.zig` imports `packaging/ipa_sign.zig` directly** (B.4.b):
+  the barrel cannot name it (see *The signing tool*).
+- **zigcodesign's types are spelled through its namespaces**
+  (`zigcodesign.certificate.SigningCertificates`), against B.4.b's flat
+  spelling, since its root re-exports none flat; its zigsecrets likewise.
+- **Test helpers live on a `Test…` struct** (C.1.a, C.1.d) below the
+  `// Unit Tests` divider (`TestVendor.extract`), never as free functions.
 - **`// SAFETY:`** above every `undefined` field, saying what populates it.
 - **No `deinit` on a struct that owns nothing** (D.2.a): `Sync` and `Stage`
   allocate from their caller's arena (the build's), so a `deinit` would be
@@ -303,7 +344,8 @@ additions to ZIGSTYLE:
   `ToolArtifact.add(b)` finds this zigbuildx among the runner's packages by
   type identity (its `build.zig`'s `Deps` is this `Deps`), so a consumer may
   name the dependency anything.
-- **Generic helpers stay generic.** `Git`, `File`, `Process` and `RPath` know nothing
+- **Generic helpers stay generic.** `Git`, `File`, `Process`, `RPath`
+  and `SecretFile` know nothing
   about manifests, stamps, archives or packages; `Deps`, `ZipArchive`,
   `App` and `Package` own the policy.
 
@@ -769,8 +811,9 @@ additions to ZIGSTYLE:
 - **`Ipa` (`Ipa.add`):** one host tool run (`IpaRun`): `zigbuildx ipa
   <out> --name= --identifier= --version= --build= --platform=<sdk> --min=
   --exe=<file arg> [--file=<name>=<file arg>]… [--plist-extra=<file arg>]
-  [--assets=<dir arg> [--app-icon=]] [--zigcodesign= [--certificate=
-  --key=] [--profile=] [--entitlements=] [--store [--development]]] [--ipa]`, writing
+  [--assets=<dir arg> [--app-icon=]] [--sign [--certificate=
+  --key=] [--profile=] [--entitlements=] [--store= [--development]]] [--ipa
+  [--upload]]`, writing
   `<out>/<name>.app` and, with `--ipa` (a device target signed with an
   identity), `<out>/<name>.ipa`. The platform (`IpaPlatform.of`) is the
   executable's target, and `MinimumOSVersion` its stated minimum
@@ -797,16 +840,25 @@ additions to ZIGSTYLE:
   :Entitlements"`) are signed in unless `--entitlements` names a file, a
   wildcard `application-identifier` bound to `TEAM.<identifier>` wherever
   it appears as a string (`keychain-access-groups` too;
-  `IpaRun.boundEntitlements`); then `zigcodesign sign` in place
-  (`--certificate-der-file`, or `--pem-file` when the certificate holds
-  `-----BEGIN`; `--pem-file <key>`; `--entitlements-xml-file`), ad hoc
-  without an identity (`--ad-hoc`, a Simulator's included, so a configured
-  zigsecrets store is never read and a broken one cannot fail an unsigned build). With `--store` (`IpaSigning.store`, added
-  2026-12-20) no identity or profile is passed: `zigcodesign sign
-  --from-store [--development]` reads them from its configured zigsecrets
-  store (`~/.config/codesign/config.zon`, through the inherited `HOME`),
-  embeds the profile itself, and fails with no store; `--entitlements` is
-  required and the only entitlements signed in. `IpaRun.signingProblem`
+  `IpaRun.boundEntitlements`); then an `IpaSignature` goes to the signer
+  (`IpaSigner`), which signs in place: with the identity (the
+  certificate PEM when it holds `-----BEGIN`, else DER), else ad hoc, a
+  Simulator's included, reading neither store nor token. An identity asked
+  for is checked once loaded, whichever way it came
+  (`IpaSign.expectIdentity`): zigcodesign skips a PEM block it cannot read,
+  signs ad hoc with no key, never compares the key with the certificate and
+  only warns of an expired one, so each fails here. A `--profile` is checked
+  against the certificate and the clock (`expectProfile`) with no team
+  passed, since with one zigcodesign refuses an Ad Hoc profile; the
+  certificate in it settles the team. With `--store=`
+  (`IpaSigning.store`, a `.zsec` path) `IpaSign` reads the identity and
+  profile from that store with the token the Mac's keychain keeps for the
+  bundle ID (zigcodesign's `SecretsConfig.forApp`, over zigsecrets'
+  `SigningToken`), once the owner approves by Touch ID or login password,
+  for the one team the token covers; it embeds the profile, and fails with
+  no token kept, one revoked or no approval; `--entitlements` is
+  required and the only entitlements signed in. zigcodesign's own
+  `~/.config/codesign/config.zon` is never read. `IpaRun.signingProblem`
   checks the tool's own arguments as `Ipa.problem` checks the build API's. Checks (`Ipa.problem`) fail the step:
   `App.bundleProblem` (name, identifier, version) and
   `App.bundleFileProblem`, shared with `App.problem`; a file name with `=`
@@ -815,8 +867,56 @@ additions to ZIGSTYLE:
   `Assets.car`; case ignored, as a Mac's file system ignores it); a
   Simulator with an identity, a profile without one, half an identity,
   `store` with a certificate, key or profile or without entitlements,
-  `development` without `store`, an empty `zigcodesign`, an icon without assets, and a build number that is
+  `development` without `store`, an upload without `store` or with
+  `development`, an empty signing path (the tool reads one as
+  none, so an unset option would be signed ad hoc and packed), an icon without assets, and a build number that is
   not plain numbers.
+- **The signing tool (`ToolArtifact.addSigning`):** `zigbuildx-signing`,
+  rooted at `src/signing_tool.zig`: the `ipa` command with an `IpaSign` as
+  its signer (`IpaSigner`). zigbuildx's `build.zig` declares it only when its option
+  `signing-checkouts` names the folder of the checkouts, which `Ipa.add`
+  passes when `signing` is not null, so it is a second instance of the
+  zigbuildx dependency beside the plain tool's. The barrel never names
+  `signing_tool.zig` or `ipa_sign.zig`: a build runner and the tests compile
+  the barrel, and have no zigcodesign. The plain tool has no signer and
+  refuses `--sign`. `SigningCheckouts` makes the modules (zigcodesign, and
+  zigcrypto, zigsecrets, zigstorage, which it imports) from their roots at
+  `<package>/../<name>/src/module.zig`, with the options, libc and frameworks
+  each one's `build.zig` gives it: when one of those changes, change it here.
+  A missing checkout fails the step, naming it, and tracks the folder's
+  contents so a cached configure runs again once it is cloned. Why the
+  checkouts and not `build.zig.zon`: Zig refuses a fetched package a `.path`
+  outside itself (`dependency path outside project`), and its fetcher has no
+  credentials for a private repository. So a build signs with whatever is
+  checked out, unpinned, and a distribution build (`-Ddist`) or a vendored
+  tree does not stage them. The tool is stripped (`.strip`), so every
+  project builds the same bytes: the keychain trusts a program by its code
+  signature, an ad hoc one's being its contents, so one Always Allow stands
+  for every project until zigbuildx, zigcodesign, zigsecrets or Zig changes
+  (checked 2026-12-25: two projects, one dialog). Anything that puts a
+  project's path or time into it breaks that; compare two projects'
+  `codesign -dvvv` `CDHash`. `IpaSign.logFn` keeps only the linked modules'
+  errors, since they narrate at `warn`, and `KeypathCheck`'s warnings (a
+  store's certificate or profile near its end); a warning worth failing for
+  is checked in `IpaSign` instead.
+- **The upload (`IpaOptions.upload`, `--upload`, `IpaUpload`):** after the
+  `.ipa` is packed, `altool --validate-app`, then `--upload-app`. The store's
+  App Store Connect key (`StoreIdentity.apiKey`) is read as the app is
+  signed, under the same approval, which then always prompts
+  (`SigningToken`'s `.upload`), and before the signature, so a missing key
+  costs none. `altool` takes a key only as a file, so it is a `SecretFile`:
+  `0600` in a new `0700` folder under `TMPDIR`, with a lock beside it held for
+  as long as it is needed. `deinit` removes it; so does a handler for INT,
+  TERM and HUP, by system calls alone, which then lets the signal end the
+  process; and what nothing catches (a kill, a crash) is removed by the next
+  upload, which takes a folder whose lock is free for abandoned, so one
+  another project is using stays. A step passes only when `altool` exits 0 and
+  a line says `VERIFY` or `UPLOAD` … `SUCCEEDED with …`: its other form,
+  `UPLOAD '<file>' FAILED with …`, and silence fail (Xcode 27.3's wording,
+  read from `altool` itself; no real upload has confirmed it). It ignores
+  options it does not know. The tests hand `IpaUpload` a script; nothing is
+  uploaded by a test. After changing `SecretFile`, interrupt, kill and re-run
+  a program that holds one: no unit test ends its own process.
 - **Why `Ipa` works this way:** everything that reads the toolchain runs
   in the tool, none at configure time, so a cached configure never holds
   stale versions. The signing paths are plain arguments, never file
@@ -898,7 +998,16 @@ additions to ZIGSTYLE:
 - **rpm 6 refuses unsigned packages** (`%_pkgverify_level` is `all`):
   `rpm -i` fails with "no signature" unless given `--nosignature`, while
   `dnf install ./x.rpm` warns and installs. Signing stays a packager's.
-- **Compatibility:** 7.8.0 adds `Platform`, `package.zon`'s
+- **Compatibility:** 8.0.0 links zigcodesign into the build instead of
+  running it: `IpaSigning.zigcodesign` is gone (`.signing = .{}` signs ad
+  hoc), and `IpaSigning.store` is the store's path, read with the token
+  ZigSecrets keeps for the bundle ID, once approved, where it was a flag for
+  the store `zigcodesign configure` set up. `IpaOptions.upload` is new.
+  A signing build needs the zigcodesign, zigcrypto, zigsecrets and
+  zigstorage checkouts beside the package. An empty signing path, a key that cannot be read or is not
+  the certificate's, an expired certificate, and a profile that expired or
+  lacks the certificate now fail the build. Nothing changes for a consumer whose `Ipa.add` does not sign,
+  or that does not call it. 7.8.0 adds `Platform`, `package.zon`'s
   `product_slug` and `paths` (`PackagePaths`), `Install.path_file_name`/`path_source`,
   `InstallPath.home`/`resolveFrom`, and `IpaSigning.store` and `development`.
   Nothing else changes for a consumer that does not call
@@ -1010,9 +1119,8 @@ reaches `std.debug.print` does not compile for Apple's other platforms.
 - **`Ipa` beyond an iOS or tvOS app:** visionOS and watchOS (`IpaPlatform`
   has neither), app extensions, embedded frameworks and dSYMs are not
   built.
-- **Rejected for `Ipa`:** an identity from a keychain, and uploads (App
-  Store Connect, TestFlight), under *Unsigned output, one signed app, no
-  releases*.
+- **Rejected for `Ipa`:** an identity from a keychain (only the token that
+  reads a store's is kept there), and an upload of anything but the app it signed.
 - **Rejected for `vendor`:** shipping a working tree's uncommitted changes
   (a tarball is commits, so it can be rebuilt from them), formats other than
   `.tar.gz`, and bundling the Zig toolchain (the marker names its version).

@@ -1,5 +1,5 @@
 const std = @import("std");
-const mod = @import("module.zig");
+const zigbuildx = @import("../module.zig");
 
 /// A file placed in an app bundle under its own name.
 pub const AppFile = struct {
@@ -177,7 +177,7 @@ pub const App = struct {
         if (options.icns) |icns| _ = files.addCopyFile(icns, b.fmt("{s}/Resources/{s}.icns", .{ contents, options.name }));
         for (options.resources) |file| _ = files.addCopyFile(file.path, b.fmt("{s}/Resources/{s}", .{ contents, file.name }));
         for (options.frameworks) |file| _ = files.addCopyFile(file.path, b.fmt("{s}/Frameworks/{s}", .{ contents, file.name }));
-        if (options.frameworks.len != 0) mod.core.RPath.addOnce(options.exe.root_module, Self.frameworks_rpath);
+        if (options.frameworks.len != 0) zigbuildx.core.RPath.addOnce(options.exe.root_module, Self.frameworks_rpath);
         return files.getDirectory().path(b, bundle);
     }
 
@@ -265,7 +265,7 @@ pub const App = struct {
     /// - `file_name`: The file's path in the bundle.
     /// - Returns: The message, or null when nothing is wrong; allocation errors.
     pub fn bundleFileProblem(allocator: std.mem.Allocator, name: []const u8, file_name: []const u8) !?[]u8 {
-        if (mod.core.File.isContainedPath(file_name)) return null;
+        if (zigbuildx.core.File.isContainedPath(file_name)) return null;
         return try allocator.print("{s}: bundle file name \"{s}\" must be a relative path with no . or .. part", .{ name, file_name });
     }
 
@@ -399,7 +399,7 @@ pub const App = struct {
         if (options.mime_types.len != 0 and options.opens == .nothing) {
             return try allocator.print("{s}: mime_types needs opens, or the app is offered files it is never handed", .{options.name});
         }
-        if (options.linux_subdir.len != 0 and !mod.core.File.isContainedPath(options.linux_subdir)) {
+        if (options.linux_subdir.len != 0 and !zigbuildx.core.File.isContainedPath(options.linux_subdir)) {
             return try allocator.print("{s}: linux_subdir \"{s}\" must be a relative path with no . or .. part", .{ options.name, options.linux_subdir });
         }
         for ([_][]const AppFile{ options.frameworks, options.resources }) |files| for (files) |file| {
@@ -493,13 +493,18 @@ pub const App = struct {
 // -----------------------------------------------------------------------------
 // Unit Tests
 
-/// Returns an app for the text tests, which never read its executable.
-///
-/// - Returns: The app.
-fn testBundle() AppBundle {
-    // SAFETY: the text builders and checks under test never read `exe`.
-    return .{ .name = "Hello", .identifier = "com.example.hello", .version = "1.2.0", .exe = undefined };
-}
+/// The app the text tests write.
+const TestApp = struct {
+    const Self = @This();
+
+    /// Returns an app for the text tests, which never read its executable.
+    ///
+    /// - Returns: The app.
+    fn bundle() AppBundle {
+        // SAFETY: the text builders and checks under test never read `exe`.
+        return .{ .name = "Hello", .identifier = "com.example.hello", .version = "1.2.0", .exe = undefined };
+    }
+};
 
 test "bundleVersion strips a suffix and refuses anything but one to three numbers" {
     try std.testing.expectEqualStrings("1.2.0", App.bundleVersion("1.2.0").?);
@@ -530,58 +535,58 @@ test "isValidIdentifier accepts reverse DNS only" {
 
 test "problem names the first bad option" {
     const allocator = std.testing.allocator;
-    try std.testing.expectEqual(null, try App.problem(allocator, testBundle()));
+    try std.testing.expectEqual(null, try App.problem(allocator, TestApp.bundle()));
 
-    var bundle = testBundle();
+    var bundle = TestApp.bundle();
     bundle.identifier = "com example";
     const identifier = (try App.problem(allocator, bundle)).?;
     defer allocator.free(identifier);
     try std.testing.expect(std.mem.find(u8, identifier, "identifier \"com example\"") != null);
 
-    bundle = testBundle();
+    bundle = TestApp.bundle();
     bundle.version = "1.2.3.4";
     const version = (try App.problem(allocator, bundle)).?;
     defer allocator.free(version);
     try std.testing.expect(std.mem.find(u8, version, "version \"1.2.3.4\"") != null);
 
-    bundle = testBundle();
+    bundle = TestApp.bundle();
     bundle.name = "bin/Hello";
     const name = (try App.problem(allocator, bundle)).?;
     defer allocator.free(name);
     try std.testing.expect(std.mem.find(u8, name, "app name") != null);
 
     for ([_][]const u8{ "..", ".", "Bill$", "50%", "Say \"hi\"" }) |bad| {
-        bundle = testBundle();
+        bundle = TestApp.bundle();
         bundle.name = bad;
         const message = (try App.problem(allocator, bundle)).?;
         defer allocator.free(message);
         try std.testing.expect(std.mem.find(u8, message, "app name") != null);
     }
 
-    bundle = testBundle();
+    bundle = TestApp.bundle();
     bundle.linux_subdir = "../outside";
     const subdir = (try App.problem(allocator, bundle)).?;
     defer allocator.free(subdir);
     try std.testing.expect(std.mem.find(u8, subdir, "linux_subdir") != null);
 
-    bundle = testBundle();
+    bundle = TestApp.bundle();
     bundle.resources = &.{.{ .path = std.Build.LazyPath.zig_lib, .name = "../../escape" }};
     const resource = (try App.problem(allocator, bundle)).?;
     defer allocator.free(resource);
     try std.testing.expect(std.mem.find(u8, resource, "bundle file name \"../../escape\"") != null);
 
-    bundle = testBundle();
+    bundle = TestApp.bundle();
     bundle.resources = &.{.{ .path = std.Build.LazyPath.zig_lib, .name = "en.lproj/Main.strings" }};
     bundle.linux_subdir = "Hello";
     try std.testing.expectEqual(null, try App.problem(allocator, bundle));
 
-    bundle = testBundle();
+    bundle = TestApp.bundle();
     bundle.comment = "two\nlines";
     const comment = (try App.problem(allocator, bundle)).?;
     defer allocator.free(comment);
     try std.testing.expect(std.mem.find(u8, comment, "line break") != null);
 
-    bundle = testBundle();
+    bundle = TestApp.bundle();
     bundle.mime_types = "text/plain;\ninode/directory;";
     bundle.opens = .file;
     const mime_break = (try App.problem(allocator, bundle)).?;
@@ -631,7 +636,7 @@ test "bundleProblem and bundleFileProblem check what any bundle is named" {
 
 test "plistText fills the keys and escapes XML" {
     const allocator = std.testing.allocator;
-    var bundle = testBundle();
+    var bundle = TestApp.bundle();
     bundle.name = "Hi & <Bye>";
     const plain = try App.plistText(allocator, bundle, "1.2.0", "14.0");
     defer allocator.free(plain);
@@ -650,7 +655,7 @@ test "plistText fills the keys and escapes XML" {
 
 test "plistText names the icon and appends plist_extra inside the dictionary" {
     const allocator = std.testing.allocator;
-    var bundle = testBundle();
+    var bundle = TestApp.bundle();
     // Any path: the plist reads only whether there is one.
     bundle.icns = std.Build.LazyPath.zig_lib;
     bundle.plist_extra = "    <key>LSUIElement</key><true/>";
@@ -662,7 +667,7 @@ test "plistText names the icon and appends plist_extra inside the dictionary" {
 
 test "desktopText writes the entry, leaving out an empty comment, a missing icon and no MIME types" {
     const allocator = std.testing.allocator;
-    const bare = try App.desktopText(allocator, testBundle());
+    const bare = try App.desktopText(allocator, TestApp.bundle());
     defer allocator.free(bare);
     try std.testing.expectEqualStrings(
         \\[Desktop Entry]
@@ -675,7 +680,7 @@ test "desktopText writes the entry, leaving out an empty comment, a missing icon
         \\
     , bare);
 
-    var bundle = testBundle();
+    var bundle = TestApp.bundle();
     bundle.comment = "Says hello";
     bundle.png = std.Build.LazyPath.zig_lib;
     bundle.categories = "Utility;";
@@ -708,14 +713,14 @@ test "desktopText gives Exec the field code of what the app opens" {
         .{ .urls, "\nExec=Hello %U\n" },
     };
     for (cases) |case| {
-        var bundle = testBundle();
+        var bundle = TestApp.bundle();
         bundle.opens = case[0];
         const text = try App.desktopText(allocator, bundle);
         defer allocator.free(text);
         try std.testing.expect(std.mem.find(u8, text, case[1]) != null);
     }
 
-    var quoted = testBundle();
+    var quoted = TestApp.bundle();
     quoted.name = "Zig App";
     quoted.opens = .file;
     const text = try App.desktopText(allocator, quoted);
@@ -725,7 +730,7 @@ test "desktopText gives Exec the field code of what the app opens" {
 
 test "linux_name names the Linux files and the window class, name what people see" {
     const allocator = std.testing.allocator;
-    var bundle = testBundle();
+    var bundle = TestApp.bundle();
     bundle.name = "Zig App";
     bundle.linux_name = "zig-app";
     bundle.png = std.Build.LazyPath.zig_lib;
@@ -743,7 +748,7 @@ test "linux_name names the Linux files and the window class, name what people se
 
 test "the desktop entry's and icon's paths take the Linux name" {
     const allocator = std.testing.allocator;
-    var bundle = testBundle();
+    var bundle = TestApp.bundle();
     bundle.linux_name = "zig-app";
     const desktop = try bundle.linuxDesktopPath(allocator);
     defer allocator.free(desktop);
@@ -763,7 +768,7 @@ test "linuxPath puts the layout under linux_subdir" {
 
 test "desktopText quotes an Exec name with a space and escapes a comment's backslash" {
     const allocator = std.testing.allocator;
-    var bundle = testBundle();
+    var bundle = TestApp.bundle();
     bundle.name = "Zig App";
     bundle.comment = "C:\\Temp";
     const text = try App.desktopText(allocator, bundle);

@@ -126,7 +126,7 @@ pub const InstallPath = struct {
 
 test "resolve fills in the home, LOCALAPPDATA and USERPROFILE" {
     const allocator = std.testing.allocator;
-    var environ: std.process.Environ.Map = .init(allocator);
+    var environ = std.process.Environ.Map.init(allocator);
     defer environ.deinit();
     try environ.put("HOME", "/Users/alice");
     try environ.put("USERPROFILE", "C:\\Users\\alice");
@@ -188,7 +188,7 @@ test "resolveFrom fills in a home the caller holds" {
 
 test "resolve answers null without the home it needs" {
     const allocator = std.testing.allocator;
-    var environ: std.process.Environ.Map = .init(allocator);
+    var environ = std.process.Environ.Map.init(allocator);
     defer environ.deinit();
     try environ.put("HOME", "");
     try std.testing.expectEqual(null, try InstallPath.resolve(allocator, .linux, &environ, "~/.local/bin"));
@@ -208,7 +208,7 @@ test "resolve frees what it allocated when an allocation fails" {
         /// - `template`: The directory from the build.
         /// - Returns: Allocation errors.
         fn run(allocator: std.mem.Allocator, os: std.Target.Os.Tag, template: []const u8) !void {
-            var environ: std.process.Environ.Map = .init(allocator);
+            var environ = std.process.Environ.Map.init(allocator);
             defer environ.deinit();
             try environ.put("HOME", "/Users/alice");
             try environ.put("USERPROFILE", "C:\\Users\\alice");

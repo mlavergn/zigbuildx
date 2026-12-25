@@ -557,7 +557,7 @@ pub const Rpm = struct {
         bytes[4] = 3;
         // Type 0, a binary package; then rpmrc's architecture number.
         std.mem.writeInt(u16, bytes[8..10], Self.archNumber(rpm_arch), .big);
-        var writer: std.Io.Writer = .fixed(bytes[10..75]);
+        var writer = std.Io.Writer.fixed(bytes[10..75]);
         // Truncated to fit, as rpmbuild does; rpm never reads it.
         writer.print("{s}-{s}-{s}", .{ name, version, release }) catch {};
         // The OS, 1 for Linux, and the signature type.
@@ -583,7 +583,7 @@ pub const Rpm = struct {
     /// - `files`: The entries, in header order; each entry's inode is its position plus one.
     /// - Returns: The archive; `error.PackageTooLarge` for a file past 4 GiB; allocation errors.
     fn cpio(allocator: std.mem.Allocator, files: []const mod.PayloadFile) ![]u8 {
-        var out: std.Io.Writer.Allocating = .init(allocator);
+        var out = std.Io.Writer.Allocating.init(allocator);
         for (files, 0..) |file, i| {
             const name = try allocator.print("./{s}", .{file.path});
             Self.cpioEntry(&out.writer, @intCast(i + 1), Self.cpioMode(file), if (file.is_directory) 2 else 1, name, file.bytes) catch return error.OutOfMemory;
@@ -786,10 +786,10 @@ test "pack writes a lead, signature and header that read back, with digests that
     std.crypto.hash.sha2.Sha256.hash(compressed, &payload_digest, .{});
     try std.testing.expectEqualStrings(&std.fmt.bytesToHex(payload_digest, .lower), (try main.string(@backingInt(RpmTag.payloadDigest))));
 
-    var reader: std.Io.Reader = .fixed(compressed);
+    var reader = std.Io.Reader.fixed(compressed);
     var window: [std.compress.flate.max_window_len]u8 = undefined;
-    var decompress: std.compress.flate.Decompress = .init(&reader, .gzip, &window);
-    const archive = try decompress.reader.allocRemaining(allocator, .limited(1 << 20));
+    var decompress = std.compress.flate.Decompress.init(&reader, .gzip, &window);
+    const archive = try decompress.reader.allocRemaining(allocator, std.Io.Limit.limited(1 << 20));
     try std.testing.expectEqual(try signature.int32(@backingInt(RpmSigTag.payloadSize), 0), archive.len);
     try std.testing.expectEqualStrings("070701", archive[0..6]);
     try std.testing.expectEqualStrings("./usr/bin/hello", archive[Rpm.cpio_header_size..][0.."./usr/bin/hello".len]);

@@ -32,7 +32,7 @@ pub const Dmg = @import("dmg.zig").Dmg;
 pub const Ipa = @import("ipa.zig").Ipa;
 /// What `Ipa.add` builds.
 pub const IpaOptions = @import("ipa.zig").IpaOptions;
-/// How `Ipa.add` signs the bundle, through zigcodesign.
+/// How `Ipa.add` signs the bundle.
 pub const IpaSigning = @import("ipa.zig").IpaSigning;
 /// Where `Ipa.add` puts the app and the `.ipa`.
 pub const IpaOutput = @import("ipa.zig").IpaOutput;
@@ -40,17 +40,16 @@ pub const IpaOutput = @import("ipa.zig").IpaOutput;
 pub const IpaPlatform = @import("ipa_platform.zig").IpaPlatform;
 /// The host tool's `ipa` command.
 pub const IpaRun = @import("ipa_run.zig").IpaRun;
-
-// Other folders, for this folder's files.
-
-/// Generic helpers the extensions share: `File`, `Git`, `RPath`.
-pub const core = @import("../module.zig").core;
-/// Dependencies and the host tool: `Manifest`, `ToolArtifact`, ….
-pub const deps = @import("../module.zig").deps;
-/// Where products install for one user: `InstallType`, for `PackageProduct`.
-pub const install = @import("../module.zig").install;
-/// Target platforms and the app: `App`, `AppBundle`, ….
-pub const platform = @import("../module.zig").platform;
+/// What signs and uploads, in the signing tool.
+pub const IpaSigner = @import("ipa_signer.zig").IpaSigner;
+/// Uploads an `.ipa` to App Store Connect, with Apple's `altool`.
+pub const IpaUpload = @import("ipa_upload.zig").IpaUpload;
+/// An App Store Connect API key.
+pub const IpaUploadKey = @import("ipa_upload.zig").IpaUploadKey;
+/// What signs a bundle, as `IpaRun` hands it to the signing tool.
+pub const IpaSignature = @import("ipa_signature.zig").IpaSignature;
+/// Finds zigcodesign's source beside the package, and makes the module the signing tool links.
+pub const SigningCheckouts = @import("signing_checkouts.zig").SigningCheckouts;
 
 test {
     std.testing.refAllDecls(@This());

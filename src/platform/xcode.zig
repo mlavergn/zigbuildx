@@ -69,15 +69,6 @@ pub const Xcode = struct {
         return self;
     }
 
-    /// Creates an unresolved handle with no build graph, for the unit tests.
-    ///
-    /// - `allocator`: Allocator for the SDK paths; must outlive the handle.
-    /// - `io`: IO for `xcrun`.
-    /// - Returns: The handle, usable with `resolveSdk` only.
-    fn initWith(allocator: std.mem.Allocator, io: std.Io) Self {
-        return Self{ .allocator = allocator, .io = io };
-    }
-
     /// Frees the SDK paths when they were resolved; a handle from `init` need not call it.
     ///
     /// - `self`: The handle.
@@ -233,6 +224,15 @@ pub const Xcode = struct {
         xcodebuild.addArg("-output");
         const out = xcodebuild.addOutputDirectoryArg2("xcframework", .{ .suffix = b.fmt("/{s}", .{bundle}) });
         return out.path(b, bundle);
+    }
+
+    /// Creates an unresolved handle with no build graph, for the unit tests.
+    ///
+    /// - `allocator`: Allocator for the SDK paths; must outlive the handle.
+    /// - `io`: IO for `xcrun`.
+    /// - Returns: The handle, usable with `resolveSdk` only.
+    fn initWith(allocator: std.mem.Allocator, io: std.Io) Self {
+        return Self{ .allocator = allocator, .io = io };
     }
 
     /// Asks `xcrun` for `target`'s SDK and fills in the handle; does nothing once resolved.

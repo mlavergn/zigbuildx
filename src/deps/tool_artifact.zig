@@ -16,20 +16,26 @@ pub const ToolArtifact = struct {
 
     /// The executable's name, and the artifact name `build.zig` installs it under.
     pub const name = "zigbuildx";
+    /// The signing tool's name and artifact name: the `ipa` command with zigcodesign linked in.
+    pub const signing_name = "zigbuildx-signing";
+    /// The option of zigbuildx's own `build.zig` naming the folder zigcodesign's checkouts are in, which declares the signing tool.
+    pub const checkouts_option = "signing-checkouts";
 
     /// Returns the host tool of the zigbuildx package this code belongs to, whatever the consumer named it.
     ///
     /// - `b`: The build graph of a package that depends on zigbuildx.
     /// - Returns: The executable; panics when `b`'s package does not depend on this zigbuildx.
     pub fn add(b: *std.Build) *std.Build.Step.Compile {
-        const root = @import("root");
-        if (comptime !@hasDecl(root, "dependencies")) @panic("ToolArtifact.add runs only in a build runner");
-        // By identity, not name: two packages in one build may each depend on a different zigbuildx.
-        inline for (@typeInfo(root.dependencies.packages).@"struct".decl_names) |decl_name| {
-            const package = @field(root.dependencies.packages, decl_name);
-            if (comptime Self.isSelf(package)) return b.dependencyFromBuildZig(package.build_zig, .{}).artifact(Self.name);
-        }
-        @panic("zigbuildx is not among the build's packages");
+        return Self.artifact(b, Self.name, .{});
+    }
+
+    /// Returns the signing tool of the zigbuildx package this code belongs to, with zigcodesign linked in.
+    ///
+    /// - `b`: The build graph of a package that depends on zigbuildx.
+    /// - `checkouts`: The folder zigcodesign and what it imports are checked out in, absolute.
+    /// - Returns: The executable; panics as `add` does.
+    pub fn addSigning(b: *std.Build, checkouts: []const u8) *std.Build.Step.Compile {
+        return Self.artifact(b, Self.signing_name, .{ .@"signing-checkouts" = checkouts });
     }
 
     /// Names this zigbuildx among the root package's own dependencies.
@@ -42,6 +48,23 @@ pub const ToolArtifact = struct {
             if (comptime Self.isSelf(@field(root.dependencies.packages, dep[1]))) return dep[0];
         }
         return null;
+    }
+
+    /// Returns an artifact of this zigbuildx, built with `options`.
+    ///
+    /// - `b`: The build graph of a package that depends on zigbuildx.
+    /// - `artifact_name`: The artifact.
+    /// - `options`: zigbuildx's own build options.
+    /// - Returns: The executable; panics when `b`'s package does not depend on this zigbuildx.
+    fn artifact(b: *std.Build, artifact_name: []const u8, options: anytype) *std.Build.Step.Compile {
+        const root = @import("root");
+        if (comptime !@hasDecl(root, "dependencies")) @panic("ToolArtifact.add runs only in a build runner");
+        // By identity, not name: two packages in one build may each depend on a different zigbuildx.
+        inline for (@typeInfo(root.dependencies.packages).@"struct".decl_names) |decl_name| {
+            const package = @field(root.dependencies.packages, decl_name);
+            if (comptime Self.isSelf(package)) return b.dependencyFromBuildZig(package.build_zig, options).artifact(artifact_name);
+        }
+        @panic("zigbuildx is not among the build's packages");
     }
 
     /// Reports whether `package`, an entry of the build runner's package table, is this zigbuildx.

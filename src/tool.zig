@@ -67,7 +67,7 @@ pub fn main(init: std.process.Init) !void {
         std.process.exit(1);
     }
     Tool.dispatch(init, args[1..]) catch |err| switch (err) {
-        error.AutodocChanged, error.DepsFailed, error.InstallFailed, error.InvalidArguments, error.PackageFailed, error.ToolFailed => std.process.exit(1),
+        error.AutodocChanged, error.DepsFailed, error.InstallFailed, error.InvalidArguments, error.IpaFailed, error.PackageFailed, error.ToolFailed => std.process.exit(1),
         else => return err,
     };
 }

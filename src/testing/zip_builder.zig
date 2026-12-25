@@ -31,7 +31,7 @@ pub const ZipBuilder = struct {
     /// - `allocator`: Backs the archive.
     /// - Returns: The archive.
     pub fn init(allocator: std.mem.Allocator) Self {
-        return Self{ .allocator = allocator, .body = .init(allocator), .central = .init(allocator) };
+        return Self{ .allocator = allocator, .body = std.Io.Writer.Allocating.init(allocator), .central = std.Io.Writer.Allocating.init(allocator) };
     }
 
     /// Frees the archive.

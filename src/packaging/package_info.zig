@@ -1,5 +1,6 @@
 const std = @import("std");
 const mod = @import("module.zig");
+const zigbuildx = @import("../module.zig");
 
 /// What a package says about itself: a project's `package.zon`, every field optional.
 ///
@@ -151,7 +152,7 @@ pub const PackageInfo = struct {
         if (self.product_name.len != 0) {
             if (try Self.productNameProblem(allocator, "product_name", self.product_name)) |message| return message;
         }
-        if (self.product_bundle_identifier.len != 0 and !mod.platform.App.isValidIdentifier(self.product_bundle_identifier)) {
+        if (self.product_bundle_identifier.len != 0 and !zigbuildx.platform.App.isValidIdentifier(self.product_bundle_identifier)) {
             return try allocator.print("{s}: product_bundle_identifier \"{s}\" must be reverse DNS of letters, digits, '.' and '-' (com.example.app)", .{ file_name, self.product_bundle_identifier });
         }
         // Empty only before `withDefaults`, which `Package.loadInfo` always applies; after the
@@ -251,7 +252,7 @@ pub const PackageInfo = struct {
     /// - Returns: The message, or null when nothing is wrong; allocation errors.
     fn productNameProblem(allocator: std.mem.Allocator, label: []const u8, name: []const u8) !?[]u8 {
         // A `:` names an NTFS stream on Windows; a control character (a NUL) cuts a path short.
-        if (mod.platform.App.isValidName(name) and std.mem.findScalar(u8, name, ':') == null and !Self.hasControl(name, "")) return null;
+        if (zigbuildx.platform.App.isValidName(name) and std.mem.findScalar(u8, name, ':') == null and !Self.hasControl(name, "")) return null;
         return try allocator.print("{s}: {s} \"{s}\" must not be . or .., with no / \\ \" ` $ % : or control character", .{ file_name, label, name });
     }
 
@@ -315,7 +316,7 @@ test "parse reads the fields given and refuses an unknown one" {
     const message = try allocator.print("{f}", .{diagnostics.fmt(PackageInfo.file_name)});
     try std.testing.expect(std.mem.find(u8, message, "nmae") != null);
     const products = try PackageInfo.parse(allocator, ".{ .products = .{ .{ .name = \"Hello\", .type = .application }, .{ .name = \"hello-agent\", .type = .daemon } } }", &diagnostics);
-    try std.testing.expectEqual(mod.install.InstallType.daemon, products.product("hello-agent").?.type);
+    try std.testing.expectEqual(zigbuildx.install.InstallType.daemon, products.product("hello-agent").?.type);
     try std.testing.expectEqual(null, products.product("hello"));
     try std.testing.expectError(error.ParseZon, PackageInfo.parse(allocator, ".{ .products = .{ .{ .name = \"x\", .type = .service } } }", &diagnostics));
 }
@@ -422,7 +423,7 @@ test "a completed package.zon reads back from the form the host tool is handed, 
     const description = try allocator.alloc(u8, PackageInfo.max_bytes);
     for (description, 0..) |*c, i| c.* = if (i % 2 == 0) '"' else '\n';
     const info = PackageInfo{ .name = "hello", .version = "1.2.0-rc.1", .summary = "Says \"hi\"", .description = description, .deb_depends = &.{ "a", "b (>= 1)" } };
-    var text: std.Io.Writer.Allocating = .init(allocator);
+    var text = std.Io.Writer.Allocating.init(allocator);
     try std.zon.stringify.serialize(info, .{ .whitespace = false }, &text.writer);
     try std.testing.expect(text.written().len <= PackageInfo.max_serialized_bytes);
     // SAFETY: parse fills it before returning error.ParseZon, the only path that reads it.

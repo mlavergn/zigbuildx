@@ -1,5 +1,6 @@
 const std = @import("std");
 const mod = @import("module.zig");
+const zigbuildx = @import("../module.zig");
 
 /// What `UserInstall.add` installs.
 pub const UserInstallOptions = struct {
@@ -8,7 +9,7 @@ pub const UserInstallOptions = struct {
     name: []const u8,
     /// The app, for an `.application`: its `.app` on macOS, its executable,
     /// desktop entry and icon on Linux, its executable elsewhere.
-    app: ?mod.platform.AppBundle = null,
+    app: ?zigbuildx.platform.AppBundle = null,
     /// The executable, for a `.binary`, `.login` or `.daemon`; installed under the product's name.
     exe: ?*std.Build.Step.Compile = null,
 
@@ -60,7 +61,7 @@ pub const UserInstall = struct {
         if (product.type != .application and options.app != null) return Self.failure(b, b.fmt("{s}: package.zon makes it a {t}, so give its exe, not an app", .{ product.name, product.type }));
         // The layout's Linux application directory is a `bin` the entry and icon sit beside.
         if (product.type == .application and os == .linux and !std.mem.eql(u8, std.Io.Dir.path.basename(directory), "bin")) return Self.failure(b, b.fmt("{s}: a Linux application installs in a bin directory, not {s}", .{ product.name, directory }));
-        const run = b.addRunArtifact(mod.deps.ToolArtifact.add(b));
+        const run = b.addRunArtifact(zigbuildx.deps.ToolArtifact.add(b));
         run.setName(b.fmt("install {s} for this user", .{product.name}));
         // It writes outside the cache, so it runs every time it is asked for.
         run.has_side_effects = true;
@@ -70,14 +71,14 @@ pub const UserInstall = struct {
             return &run.step;
         };
         switch (os) {
-            .macos => run.addDirectoryArg2(mod.platform.App.addBundle(b, app).?, .{ .prefix = b.fmt("--tree={s}.app=", .{app.name}) }),
+            .macos => run.addDirectoryArg2(zigbuildx.platform.App.addBundle(b, app).?, .{ .prefix = b.fmt("--tree={s}.app=", .{app.name}) }),
             .linux => {
                 run.addFileArg2(exe.getEmittedBin(), .{ .prefix = b.fmt("--file={s}=", .{app.linuxName()}) });
                 const desktop = app.linuxDesktopPath(b.allocator) catch @panic("OOM");
-                run.addFileArg2(mod.platform.App.addDesktopEntry(b, app), .{ .prefix = b.fmt("--file={s}{s}=", .{ linux_prefix, desktop }) });
+                run.addFileArg2(zigbuildx.platform.App.addDesktopEntry(b, app), .{ .prefix = b.fmt("--file={s}{s}=", .{ linux_prefix, desktop }) });
                 if (app.png) |png| run.addFileArg2(png, .{ .prefix = b.fmt("--file={s}{s}=", .{ linux_prefix, app.linuxIconPath(b.allocator) catch @panic("OOM") }) });
                 // GTK looks at its icons again only when the theme's own folder changes.
-                run.addArg(b.fmt("--touch={s}{s}", .{ linux_prefix, mod.platform.App.linux_icon_theme }));
+                run.addArg(b.fmt("--touch={s}{s}", .{ linux_prefix, zigbuildx.platform.App.linux_icon_theme }));
             },
             else => Self.addExe(b, run, exe, product.name, target),
         }

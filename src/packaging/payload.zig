@@ -126,10 +126,10 @@ test "gzip writes a member that reads back" {
     const packed_bytes = try Payload.gzip(allocator, "hello hello hello");
     defer allocator.free(packed_bytes);
     try std.testing.expectEqualSlices(u8, &.{ 0x1f, 0x8b }, packed_bytes[0..2]);
-    var reader: std.Io.Reader = .fixed(packed_bytes);
+    var reader = std.Io.Reader.fixed(packed_bytes);
     var window: [std.compress.flate.max_window_len]u8 = undefined;
-    var decompress: std.compress.flate.Decompress = .init(&reader, .gzip, &window);
-    const text = try decompress.reader.allocRemaining(allocator, .limited(64));
+    var decompress = std.compress.flate.Decompress.init(&reader, .gzip, &window);
+    const text = try decompress.reader.allocRemaining(allocator, std.Io.Limit.limited(64));
     defer allocator.free(text);
     try std.testing.expectEqualStrings("hello hello hello", text);
 }
