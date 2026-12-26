@@ -1,4 +1,4 @@
-//! Barrel for `src/packaging/`: installable packages of what the build makes (`.deb`, `.rpm`, `.dmg`, and a signed `.ipa`).
+//! Barrel for `src/packaging/`: installable packages of what the build makes (`.deb`, `.rpm`, `.dmg`, and a signed `.ipa`), and signed Windows programs.
 
 const std = @import("std");
 
@@ -48,8 +48,15 @@ pub const IpaUpload = @import("ipa_upload.zig").IpaUpload;
 pub const IpaUploadKey = @import("ipa_upload.zig").IpaUploadKey;
 /// What signs a bundle, as `IpaRun` hands it to the signing tool.
 pub const IpaSignature = @import("ipa_signature.zig").IpaSignature;
+/// Signs Windows programs with Azure Artifact Signing.
+pub const Authenticode = @import("authenticode.zig").Authenticode;
+/// What `Authenticode.add` signs, and the account it signs with.
+pub const AuthenticodeOptions = @import("authenticode.zig").AuthenticodeOptions;
 /// Finds zigcodesign's source beside the package, and makes the module the signing tool links.
 pub const SigningCheckouts = @import("signing_checkouts.zig").SigningCheckouts;
+
+// -----------------------------------------------------------------------------
+// Unit Tests
 
 test {
     std.testing.refAllDecls(@This());

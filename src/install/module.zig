@@ -23,6 +23,9 @@ pub const UserInstallOptions = @import("user_install.zig").UserInstallOptions;
 /// The host tool's `install-user` command, which `UserInstall` runs.
 pub const UserInstallRun = @import("user_install_run.zig").UserInstallRun;
 
+// -----------------------------------------------------------------------------
+// Unit Tests
+
 test {
     std.testing.refAllDecls(@This());
 }

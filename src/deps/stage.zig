@@ -5,6 +5,7 @@ const zigbuildx = @import("../module.zig");
 
 /// How far `Stage.stage` has got with a sibling.
 const State = enum {
+    const Self = @This();
     /// Prepared, not staged yet.
     queued,
     /// Its own siblings are being staged: meeting it again is a cycle.

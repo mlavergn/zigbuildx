@@ -6,6 +6,7 @@ const builtin = @import("builtin");
 
 /// What an `install-user` argument does.
 const UserInstallKind = enum {
+    const Self = @This();
     /// Copy a file, replacing one there.
     file,
     /// Copy a directory, replacing one there whole.

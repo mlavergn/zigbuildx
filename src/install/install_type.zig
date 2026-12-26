@@ -1,5 +1,6 @@
 /// What a product is, which decides where it installs for one user (`InstallLayout`).
 pub const InstallType = enum {
+    const Self = @This();
     /// Something people open: a macOS `.app`, a Windows program, a Linux desktop app.
     application,
     /// A command on `PATH`.

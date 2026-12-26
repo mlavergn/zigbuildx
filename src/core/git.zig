@@ -3,6 +3,7 @@ const log = std.log.scoped(.zigbuildx_git);
 
 /// Where a new worktree's HEAD goes; see `Git.worktreeAdd`.
 pub const WorktreeHead = union(enum) {
+    const Self = @This();
     /// Detached at this commit.
     detached: []const u8,
     /// On this branch, created at `start` unless `start` is null.

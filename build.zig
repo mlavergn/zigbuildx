@@ -62,6 +62,10 @@ pub const IpaOptions = mod.packaging.IpaOptions;
 pub const IpaSigning = mod.packaging.IpaSigning;
 /// Where `Ipa.add` puts the app and the `.ipa`.
 pub const IpaOutput = mod.packaging.IpaOutput;
+/// Signs Windows programs with Azure Artifact Signing, once the Mac's owner approves; see `src/packaging/authenticode.zig`.
+pub const Authenticode = mod.packaging.Authenticode;
+/// What `Authenticode.add` signs, and the account it signs with; named, for a value built outside the literal.
+pub const AuthenticodeOptions = mod.packaging.AuthenticodeOptions;
 /// Extends Zig's generated documentation; see `src/docs/docs.zig`.
 pub const Docs = mod.docs.Docs;
 
@@ -102,7 +106,7 @@ pub fn build(b: *std.Build) !void {
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_tests.step);
 
-    // Only for a build that signs (`Ipa`), so no other needs the checkouts or compiles them.
+    // Only for a build that signs (`Ipa`, `Authenticode`), so no other needs the checkouts or compiles them.
     const folder = checkouts orelse return;
     b.installArtifact(b.addExecutable(.{ .name = mod.deps.ToolArtifact.signing_name, .root_module = try mod.packaging.SigningCheckouts.addToolModule(b, folder, .safe) }));
     const signing_tests = b.addTest(.{

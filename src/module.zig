@@ -23,6 +23,9 @@ pub const testing = @import("testing/module.zig");
 /// The host tool's command dispatch.
 pub const Tool = @import("tool.zig").Tool;
 
+// -----------------------------------------------------------------------------
+// Unit Tests
+
 test {
     std.testing.refAllDecls(@This());
     std.testing.refAllDecls(core);

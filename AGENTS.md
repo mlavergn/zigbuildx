@@ -23,20 +23,21 @@ imported from other projects' `build.zig` instead of copied into each one.
   branch on `b.graph.host`, so a Windows-only mistake compiles on macOS;
   `make cross` catches it.
 - **No dependencies but zigcodesign, for signing.** `build.zig.zon`
-  `.dependencies` stays empty. `Ipa` links zigcodesign's module into a
+  `.dependencies` stays empty. `Ipa` and `Authenticode` link zigcodesign's module into a
   second host tool from its checkout beside the consumer
   (`SigningCheckouts`), only in a build that signs; every other build
   compiles and needs none of it (decided 2026-12-25, the owner's call: a
   linked module, never a program that is run).
-- **Unsigned output, one signed app, no releases.** `App` makes the app,
+- **Unsigned output, two signed outputs, no releases.** `App` makes the app,
   laid out as its platform runs it (a `.app`, a desktop entry); `Package`
   wraps what the build makes in an unsigned `.deb`, `.rpm` or `.dmg`.
   Signing, notarization, publishing, and formats that are useless unsigned
   or need a signer to build (`.pkg`, `.apk`) are a separate packager's,
   which takes zigbuildx's output. 4.0.0 removed `Pkg` and `Apk`; 7.2.0
-  brought the formats back as `Package`. The one signed output is `Ipa`
+  brought the formats back as `Package`. The signed outputs are `Ipa`
   (7.4.0, at an owner's request), since an iOS or tvOS app runs nowhere
-  unsigned. It signs in process with zigcodesign's module, with an
+  unsigned, and `Authenticode` (8.1.0, the owner's call, 2026-12-25), which
+  signs Windows programs with an Azure account. `Ipa` signs in process with zigcodesign's module, with an
   identity, profile and entitlements from files, or a zigsecrets store,
   the consumer names: zigbuildx keeps no key and no store. From the
   keychain it takes only the token that reads that store, through
@@ -61,11 +62,12 @@ imported from other projects' `build.zig` instead of copied into each one.
   --deny-warnings` over `build.zig` and `ZIG_DIRS`
   (default `src cli web`; only `src/` exists). Add new source roots to
   `ZIG_DIRS`.
-- `make signing`: the signing tool's tests (`src/packaging/ipa_sign.zig`),
+- `make signing`: the signing tool's tests (`src/packaging/ipa_sign.zig` and
+  `authenticode_sign.zig`),
   which need the checkouts at `../`: `zig build test-signing
   -Dsigning-checkouts=<their folder>`. Not part of `test` or `validate`,
-  which run without them; run it after changing `Ipa`, `IpaRun`, `IpaSign`
-  or `SigningCheckouts`, or when zigcodesign's API or a checkout's
+  which run without them; run it after changing `Ipa`, `IpaRun`, `IpaSign`,
+  `Authenticode`, `AuthenticodeSign` or `SigningCheckouts`, or when zigcodesign's API or a checkout's
   `build.zig` changes.
 - `make tag`: tags `v<.version>` and pushes it; `zigbuildx-pin` finds
   releases by that tag.
@@ -146,6 +148,16 @@ zig fetch --save=zigbuildx ../zigbuildx   # from the scratch package
   and run `zig build` from a subdirectory: `Assets.car` appears, and an
   edit to the catalog rebuilds it. A real profile and Apple identity are the
   consumer's to try.
+- **`Authenticode`:** a scratch consumer beside symlinks to the checkouts, with
+  two trivial programs for `-Dtarget=x86_64-windows` (then `aarch64`), a path
+  with a space, and a throwaway store. `zig build --verbose` shows the
+  command, each `--in=` before its `--out=`. With no token kept the build
+  fails saying so, installs no program, and asks no one; a wrong target, no
+  store and a missing checkout each fail with their message, only when the
+  signed copies are asked for. A real signature needs the owner: their Azure
+  account, their approval, and Windows to check it
+  (`Get-AuthenticodeSignature`). Afterwards search `.zig-cache` for the client
+  secret.
 - **Android:** no SDK is installed, and none should be. Point `ANDROID_HOME`
   at a fake tree holding `ndk/<v>/toolchains/llvm/prebuilt/<host>/sysroot`;
   linking libc needs the real NDK, so check `configure` from the failing
@@ -173,12 +185,12 @@ build.zig              the public surface: re-exports Deps, Git, Xcode, Swift,
                        App, AppBundle, AppFile, AppOpens, Android, AndroidAbi,
                        Platform, Package, PackageOptions, PackageFile, PackageLibrary,
                        PackageInfo, PackageProduct, Install, InstallOptions,
-                       InstallType, UserInstall, UserInstallOptions, Ipa, IpaOptions, IpaSigning, IpaOutput
-                       and Docs;
+                       InstallType, UserInstall, UserInstallOptions, Ipa, IpaOptions, IpaSigning, IpaOutput,
+                       Authenticode, AuthenticodeOptions and Docs;
                        installs the host tool (and, with `-Dsigning-checkouts`, the signing tool)
 src/module.zig         the barrel the tests compile: each folder as a namespace
 src/tool.zig           Tool: the host tool's main and command dispatch
-src/signing_tool.zig   the signing tool's main: `ipa` with zigcodesign linked in (not in the barrel)
+src/signing_tool.zig   the signing tool's main: `ipa` and `authenticode` with zigcodesign linked in (not in the barrel)
 src/deps/              dependencies, distribution builds and vendoring
   deps.zig             Deps: the entry points (clone, sync, update, pin, restore)
   sync.zig             Sync: one run over the manifests, siblings and worktrees
@@ -228,6 +240,10 @@ src/packaging/         installable packages of what the build makes
   ipa_upload.zig       IpaUpload: an `.ipa` to App Store Connect, by `altool`
                        (IpaUploadKey beside it)
   ipa_sign.zig         IpaSign: the IpaSigner over zigcodesign's module (signing
+                       tool alone, not in the barrel)
+  authenticode.zig     Authenticode: `Authenticode.add`, Windows programs signed by an Azure
+                       account (AuthenticodeOptions beside it)
+  authenticode_sign.zig AuthenticodeSign: the signing tool's `authenticode` command (signing
                        tool alone, not in the barrel)
   signing_checkouts.zig SigningCheckouts: finds zigcodesign's checkouts and makes
                        the module the signing tool links
@@ -293,6 +309,9 @@ additions to ZIGSTYLE:
   where `log.debug` prints on every build.
 - **A scoped logger only in files that log, and `std` only in files that
   use it**: `zlint` flags an unused import.
+- **Enums and unions open with `const Self = @This();` too** (C.1.a), used or
+  not, and a barrel's `test` block has the `// Unit Tests` divider above it
+  (E.4.a).
 - **Fixed limits are named constants** (A.1.b): there is no `Config` inside
   another project's `build()`, so read caps (`Manifest.max_bytes`) and
   `curl`'s `ZipArchive.connect_timeout_seconds` are constants on their
@@ -306,8 +325,8 @@ additions to ZIGSTYLE:
   omitted only for plain `void` and `noreturn`; an error union states its
   errors there (`- Returns: IO errors.`). Why a line does something
   non-obvious, such as a Zig 0.17 workaround, is a `//` comment on that line.
-- **`signing_tool.zig` imports `packaging/ipa_sign.zig` directly** (B.4.b):
-  the barrel cannot name it (see *The signing tool*).
+- **`signing_tool.zig` imports `packaging/ipa_sign.zig` and
+  `packaging/authenticode_sign.zig` directly** (B.4.b): the barrel cannot name them (see *The signing tool*).
 - **zigcodesign's types are spelled through its namespaces**
   (`zigcodesign.certificate.SigningCertificates`), against B.4.b's flat
   spelling, since its root re-exports none flat; its zigsecrets likewise.
@@ -873,11 +892,11 @@ additions to ZIGSTYLE:
   not plain numbers.
 - **The signing tool (`ToolArtifact.addSigning`):** `zigbuildx-signing`,
   rooted at `src/signing_tool.zig`: the `ipa` command with an `IpaSign` as
-  its signer (`IpaSigner`). zigbuildx's `build.zig` declares it only when its option
+  its signer (`IpaSigner`), and `authenticode` (`AuthenticodeSign`). zigbuildx's `build.zig` declares it only when its option
   `signing-checkouts` names the folder of the checkouts, which `Ipa.add`
-  passes when `signing` is not null, so it is a second instance of the
+  passes when `signing` is not null and `Authenticode.add` always, so it is a second instance of the
   zigbuildx dependency beside the plain tool's. The barrel never names
-  `signing_tool.zig` or `ipa_sign.zig`: a build runner and the tests compile
+  `signing_tool.zig`, `ipa_sign.zig` or `authenticode_sign.zig`: a build runner and the tests compile
   the barrel, and have no zigcodesign. The plain tool has no signer and
   refuses `--sign`. `SigningCheckouts` makes the modules (zigcodesign, and
   zigcrypto, zigsecrets, zigstorage, which it imports) from their roots at
@@ -899,6 +918,35 @@ additions to ZIGSTYLE:
   errors, since they narrate at `warn`, and `KeypathCheck`'s warnings (a
   store's certificate or profile near its end); a warning worth failing for
   is checked in `IpaSign` instead.
+- **The hardened copy (`ToolArtifact.addSigning`, `harden`, `IpaSign.harden`):**
+  on a Mac the build runs the signing tool once to sign a copy of itself, ad
+  hoc with the hardened runtime, and runs `ipa` from the copy. The keychain
+  trusts a program by its signature, and dyld loads any library
+  `DYLD_INSERT_LIBRARIES` names into one without that runtime, whose code
+  would then pass for the tool and read the token with no prompt (shown
+  2026-12-25). The copy's name is what the prompts show, and its bytes are the
+  same in every project. Check after a change: a library with a constructor,
+  inserted into the copy, must not run.
+- **`Authenticode` (`Authenticode.add`):** one run of the hardened signing tool
+  for all the programs, so one approval: `authenticode --store= --account=
+  --program= (--in=<file arg> --out=<output file>)…`. Unlike `ipa` it has no
+  side effects: the programs, the arguments and the tool are all it depends
+  on, so an unchanged program keeps its signed copy (its time stamp keeps that
+  valid) and nobody is asked. The store is a plain argument, so its contents
+  are never hashed into the cache, and a changed client secret signs nothing
+  again. The tool, in order: reads every program, once, and checks it
+  is an unsigned PE image, before anyone is asked; reads the account (zigcodesign's
+  `AzureMaterial.forAccount`: the items under
+  `codesign/microsoft/<account>/authenticode/`, by the token the keychain keeps
+  for `microsoft/<account>`, once approved, which it always asks for: zigsecrets
+  lets no recent unlock stand for Windows programs); signs each through
+  `AuthenticodeSigner.initAzure`, time-stamped by DigiCert (Microsoft's server
+  answers in a form `std.http` refuses); verifies, then writes the copy. An
+  output is written only once its signature checks out, and Zig drops a failed
+  step's outputs. `Authenticode.problem` holds the build API's checks;
+  `SigningCheckouts.problem` names a missing checkout, for `Ipa` too. The
+  account's name is checked again there and in zigcodesign, as it becomes part
+  of a URL and of an entry's name.
 - **The upload (`IpaOptions.upload`, `--upload`, `IpaUpload`):** after the
   `.ipa` is packed, `altool --validate-app`, then `--upload-app`. The store's
   App Store Connect key (`StoreIdentity.apiKey`) is read as the app is
@@ -998,7 +1046,11 @@ additions to ZIGSTYLE:
 - **rpm 6 refuses unsigned packages** (`%_pkgverify_level` is `all`):
   `rpm -i` fails with "no signature" unless given `--nosignature`, while
   `dnf install ./x.rpm` warns and installs. Signing stays a packager's.
-- **Compatibility:** 8.0.0 links zigcodesign into the build instead of
+- **Compatibility:** 8.1.0 adds `Authenticode`, `AuthenticodeOptions` and the
+  signing tool's `authenticode` command, and runs `ipa` from a copy of the
+  tool signed with the hardened runtime, so macOS asks once more whether it may
+  read a kept token. Signing needs zigcodesign and zigsecrets checkouts from
+  2026-12-25 or later. Nothing else changes. 8.0.0 links zigcodesign into the build instead of
   running it: `IpaSigning.zigcodesign` is gone (`.signing = .{}` signs ad
   hoc), and `IpaSigning.store` is the store's path, read with the token
   ZigSecrets keeps for the bundle ID, once approved, where it was a flag for
@@ -1109,16 +1161,25 @@ reaches `std.debug.print` does not compile for Apple's other platforms.
   `wixl` builds one only from WiX source, and no in-process MSI writer
   exists.
 - **Rejected for `Package`:** signing of any kind, notarization, `.pkg` and
-  `.apk` (a packager's, under *Unsigned output, one signed app, no
-  releases*); install scripts; a `/usr/local` or `/opt` layout (policy
+  `.apk` (a packager's, under *Unsigned output, two signed outputs,
+  no releases*); install scripts; a `/usr/local` or `/opt` layout (policy
   forbids the first, and launchers find no desktop entry in either).
 - **Rejected for `App`:** signing (ad hoc included) and notarization (a
-  packager's, under *Unsigned output, one signed app, no releases*); a
+  packager's, under *Unsigned output, two signed outputs, no releases*); a
   universal `lipo` bundle; `Exec=` arguments other than the `opens` field
   code; a `linux_subdir` for other targets.
 - **`Ipa` beyond an iOS or tvOS app:** visionOS and watchOS (`IpaPlatform`
   has neither), app extensions, embedded frameworks and dSYMs are not
   built.
+- **`Authenticode`, still to check:** it has signed x86_64 programs with a real
+  account (2026-12-25: Azure's chain, DigiCert's stamp, both accepted by
+  zigcodesign's `authenticode verify`). Not yet: Windows accepting one
+  (`Get-AuthenticodeSignature`), an aarch64 program, and a wrong client secret
+  against the real service.
+- **`Authenticode` beyond programs on a Mac:** `.dll` and `.msi` files (zigcodesign
+  signs both), a build server or a Windows or Linux host (the account's token
+  is in a Mac's keychain, and someone must approve), and Azure Key Vault are
+  not built.
 - **Rejected for `Ipa`:** an identity from a keychain (only the token that
   reads a store's is kept there), and an upload of anything but the app it signed.
 - **Rejected for `vendor`:** shipping a working tree's uncommitted changes

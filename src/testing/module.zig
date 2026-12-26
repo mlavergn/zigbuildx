@@ -7,6 +7,9 @@ pub const ZipBuilder = @import("zip_builder.zig").ZipBuilder;
 /// A scratch tree of git repositories and a consumer, for the tests.
 pub const TestTree = @import("test_tree.zig").TestTree;
 
+// -----------------------------------------------------------------------------
+// Unit Tests
+
 test {
     std.testing.refAllDecls(@This());
 }

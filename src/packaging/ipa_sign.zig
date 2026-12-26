@@ -43,6 +43,23 @@ pub const IpaSign = struct {
         return .{ .context = self, .sign = Self.sign, .upload = Self.upload };
     }
 
+    /// Signs a copy of a program ad hoc, with the hardened runtime, so no other program can load code into it.
+    ///
+    /// - `allocator`: Allocator for the signing work.
+    /// - `io`: IO for the files.
+    /// - `environ`: The process's environment, for zigcodesign's file layer.
+    /// - `program`: The program.
+    /// - `out`: Where the signed copy goes; its name is the signature's identifier.
+    /// - Returns: `error.IpaFailed` with the reason logged.
+    pub fn harden(allocator: std.mem.Allocator, io: std.Io, environ: std.process.Environ, program: []const u8, out: []const u8) error{IpaFailed}!void {
+        var reason: [1024]u8 = undefined;
+        const paths = [_]zigcodesign.config.PathConfig{.{ .binary_identifier = std.Io.Dir.path.basename(out), .code_signature_flags = &.{"runtime"} }};
+        Self.signAdHoc(allocator, io, environ, .{ .paths = &paths, .timestamp_url = "none", .input_path = program, .output_path = out }) catch |err| {
+            log.err("cannot sign {s}: {s}", .{ std.Io.Dir.path.basename(program), Self.describe(err, &reason) });
+            return error.IpaFailed;
+        };
+    }
+
     /// The signing tool's log: zigbuildx's own messages as ever, and of the linked modules' only errors
     /// and what a store's items are about to need (a certificate or profile near its end).
     ///
@@ -85,6 +102,21 @@ pub const IpaSign = struct {
             return error.IpaFailed;
         };
         return mod.IpaUpload.run(self.process_init.arena.allocator(), self.process_init.io, &mod.IpaUpload.altool, self.process_init.environ_map.get("TMPDIR"), ipa, platform, .{ .issuer_id = key.issuer_id, .key_id = key.key_id, .private_key = key.private_key });
+    }
+
+    /// Signs with no identity.
+    ///
+    /// - `allocator`: Allocator for the signing work.
+    /// - `io`: IO for the files.
+    /// - `environ`: The process's environment.
+    /// - `options`: What is signed, and how.
+    /// - Returns: zigcodesign's errors, their detail in its `AppError`.
+    fn signAdHoc(allocator: std.mem.Allocator, io: std.Io, environ: std.process.Environ, options: zigcodesign.command.SignOptions) !void {
+        var fs = try zigcodesign.fs.FileSystem.init(allocator, io, environ);
+        defer fs.deinit();
+        var command = try zigcodesign.command.Sign.init(allocator, io, &fs);
+        defer command.deinit();
+        try command.run(options, null, null);
     }
 
     /// Loads the identity and signs; with an upload to come, reads its key first, so a missing one costs no signature.
@@ -551,4 +583,25 @@ test "signing with an identity's files refuses a profile that expired or lacks t
     signature.profile = try place.addFile(io, "adhoc.mobileprovision", try place.profileFor(identity, "2099-01-01T00:00:00Z", false));
     try place.sign(signature);
     try std.testing.expect(try place.signedHolds("Apple Distribution: Example"));
+}
+
+test "signing the tool itself turns on the hardened runtime, the same bytes every time" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var place = try TestPlace.init(io);
+    defer place.deinit();
+    const scratch = place.arena.allocator();
+    const root = std.Io.Dir.path.dirname(place.app).?;
+    var signed: [2][]const u8 = undefined;
+    for (&signed, [_][]const u8{ "one", "two" }) |*bytes, folder| {
+        try place.tmp.dir.createDirPath(io, folder);
+        const out = try std.Io.Dir.path.join(scratch, &.{ root, folder, "tool" });
+        try IpaSign.harden(allocator, io, .{ .block = .empty }, place.executable, out);
+        bytes.* = try std.Io.Dir.cwd().readFileAlloc(io, out, scratch, std.Io.Limit.limited(1 << 24));
+    }
+    try std.testing.expectEqualSlices(u8, signed[0], signed[1]);
+    // The code directory: its magic, length and version, then its flags; the runtime's is 0x10000.
+    const directory = std.mem.find(u8, signed[0], "\xfa\xde\x0c\x02").?;
+    const flags = std.mem.readInt(u32, signed[0][directory + 12 ..][0..4], .big);
+    try std.testing.expect(flags & 0x10000 != 0);
 }

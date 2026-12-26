@@ -16,8 +16,10 @@ pub const ToolArtifact = struct {
 
     /// The executable's name, and the artifact name `build.zig` installs it under.
     pub const name = "zigbuildx";
-    /// The signing tool's name and artifact name: the `ipa` command with zigcodesign linked in.
+    /// The signing tool's name and artifact name: the `ipa` and `authenticode` commands with zigcodesign linked in.
     pub const signing_name = "zigbuildx-signing";
+    /// The signing tool's command that signs a copy of itself with the hardened runtime.
+    pub const harden_command = "harden";
     /// The option of zigbuildx's own `build.zig` naming the folder zigcodesign's checkouts are in, which declares the signing tool.
     pub const checkouts_option = "signing-checkouts";
 
@@ -29,13 +31,28 @@ pub const ToolArtifact = struct {
         return Self.artifact(b, Self.name, .{});
     }
 
-    /// Returns the signing tool of the zigbuildx package this code belongs to, with zigcodesign linked in.
+    /// Runs the signing tool of the zigbuildx package this code belongs to, with zigcodesign linked in.
+    ///
+    /// On a Mac what runs is a copy the tool signed itself, with the hardened
+    /// runtime: the keychain hands it an app's token, and without that runtime
+    /// any program could load code into it (`DYLD_INSERT_LIBRARIES`) and be
+    /// taken for it. The copy is the same file in every project, as the tool is.
     ///
     /// - `b`: The build graph of a package that depends on zigbuildx.
     /// - `checkouts`: The folder zigcodesign and what it imports are checked out in, absolute.
-    /// - Returns: The executable; panics as `add` does.
-    pub fn addSigning(b: *std.Build, checkouts: []const u8) *std.Build.Step.Compile {
-        return Self.artifact(b, Self.signing_name, .{ .@"signing-checkouts" = checkouts });
+    /// - Returns: The step, with no arguments yet; panics as `add` does.
+    pub fn addSigning(b: *std.Build, checkouts: []const u8) *std.Build.Step.Run {
+        const tool = Self.artifact(b, Self.signing_name, .{ .@"signing-checkouts" = checkouts });
+        if (b.graph.host.result.os.tag != .macos) return b.addRunArtifact(tool);
+        const harden = b.addRunArtifact(tool);
+        harden.setName("harden " ++ Self.signing_name);
+        harden.addArg(Self.harden_command);
+        harden.addArtifactArg2(tool, .{});
+        // The file's name is what Touch ID's prompt and the keychain's dialog call it.
+        const hardened = harden.addOutputFileArg2(Self.signing_name, .{});
+        const run = std.Build.Step.Run.create(b, Self.signing_name);
+        run.addFileArg2(hardened, .{});
+        return run;
     }
 
     /// Names this zigbuildx among the root package's own dependencies.

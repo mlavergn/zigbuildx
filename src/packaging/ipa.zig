@@ -110,8 +110,8 @@ pub const Ipa = struct {
         const platform = mod.IpaPlatform.of(target.result);
         // Only a build that signs compiles the tool zigcodesign is linked into, and needs its checkout.
         const checkouts = if (options.signing != null) mod.SigningCheckouts.folder(b) catch |err| std.process.fatal("cannot resolve the package root [{any}]", .{err}) else null;
-        const unsignable = if (checkouts) |folder| Self.signerProblem(b, options.name, folder) catch @panic("OOM") else null;
-        const run = b.addRunArtifact(if (checkouts != null and unsignable == null) zigbuildx.deps.ToolArtifact.addSigning(b, checkouts.?) else zigbuildx.deps.ToolArtifact.add(b));
+        const unsignable = if (checkouts) |folder| mod.SigningCheckouts.problem(b, options.name, folder) catch @panic("OOM") else null;
+        const run = if (checkouts != null and unsignable == null) zigbuildx.deps.ToolArtifact.addSigning(b, checkouts.?) else b.addRunArtifact(zigbuildx.deps.ToolArtifact.add(b));
         if (unsignable) |message| run.step.dependOn(&b.addFail(message).step);
         run.setName(b.fmt("ipa {s}", .{options.name}));
         // The signing paths are plain arguments, resolved by the tool: from the package root, wherever `zig build` runs.
@@ -157,19 +157,6 @@ pub const Ipa = struct {
             .app = out.path(b, b.fmt("{s}.app", .{options.name})),
             .ipa = if (packs_ipa) out.path(b, b.fmt("{s}.ipa", .{options.name})) else null,
         };
-    }
-
-    /// Describes the checkout signing needs and cannot find, as the build's failure message.
-    ///
-    /// - `b`: The build graph.
-    /// - `name`: The app's name.
-    /// - `parent`: The folder the checkouts are in.
-    /// - Returns: The message, or null when every checkout is there; allocation errors.
-    fn signerProblem(b: *std.Build, name: []const u8, parent: []const u8) !?[]const u8 {
-        const checkout = try mod.SigningCheckouts.missing(b.allocator, b.graph.io, parent) orelse return null;
-        // A cached configure would keep the failure: run again once the folder's contents change.
-        b.dependOnDirectoryContents(b.graph.cwdRelativePath(parent));
-        return try b.allocator.print("{s}: signing links zigcodesign from its checkout, and {s}{c}{s} is missing; clone it there", .{ name, parent, std.Io.Dir.path.sep, checkout });
     }
 
     /// Reports whether signing uses an identity, rather than signing ad hoc.

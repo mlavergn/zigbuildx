@@ -19,8 +19,9 @@ It covers three jobs:
   NDK, GUI apps laid out as their platform runs them, and the directories a
   program keeps its files in.
 - **Delivery.** What a build hands on: unsigned `.deb`, `.rpm` and `.dmg`
-  packages, a signed iOS or tvOS app and its `.ipa`, and generated docs
-  that include private declarations, served locally.
+  packages, a signed iOS or tvOS app and its `.ipa`, signed Windows
+  programs, and generated docs that include private declarations, served
+  locally.
 
 | Extension | What it does |
 |---|---|
@@ -33,17 +34,20 @@ It covers three jobs:
 | `Platform` | Hands the program `package.zon`'s name and version and the directories it keeps its files in (`~/.local/bin`, `~/.config/<name>`, `~/.cache/<name>`), as constants and as functions that fill in the home where it runs |
 | `Install` | Says where each of a project's products installs for one user on the target's OS (an application, a binary, a login program, a daemon), from `package.zon`, and hands the program the code that finishes the path where it runs; `UserInstall` installs one there for the user running the build |
 | `Ipa` | Builds an iOS or tvOS app as Xcode would lay it out, signs it with zigcodesign, packs its `.ipa`, and can upload it to TestFlight |
+| `Authenticode` | Signs Windows programs with Azure Artifact Signing, from a Mac, once you approve by Touch ID |
 | `Android` | Builds Android native libraries against the NDK |
 | `Docs` | Includes private declarations in Zig's generated documentation, and serves the site locally |
 
 ### What it is not
 
 - **Not a signer.** zigbuildx makes what a build produces, unsigned: an
-  `.app` or a desktop entry, and `.deb`, `.rpm` or `.dmg` packages. The one
-  exception is `Ipa`, since an iOS or tvOS app runs nowhere unsigned: it
-  signs with [zigcodesign](https://github.com/mlavergn/zigcodesign), linked
-  in, using an identity and a profile from files or a secrets store the
-  build names. zigbuildx holds no keys or store of its own.
+  `.app` or a desktop entry, and `.deb`, `.rpm` or `.dmg` packages. The two
+  exceptions are `Ipa`, since an iOS or tvOS app runs nowhere unsigned, and
+  `Authenticode`, since Windows warns about a program that is not signed.
+  Both sign with [zigcodesign](https://github.com/mlavergn/zigcodesign),
+  linked in: `Ipa` with an identity and a profile from files or a secrets
+  store the build names, `Authenticode` with an Azure account from such a
+  store. zigbuildx holds no keys or store of its own.
 - **Not a publisher.** `Ipa` can send the app it signed to TestFlight.
   Notarization, other uploads, release publishing, and formats that need a signer to build
   (`.pkg`, `.apk`) belong to a separate packager, which takes zigbuildx's
@@ -70,6 +74,9 @@ It covers three jobs:
     your package (`../zigcodesign`); a build that does not sign needs none.
     Building the executable itself needs a Zig 0.17.1 patched for those
     platforms (`0.17.1+1`), as stock 0.17.1 does not compile them.
+  - `Authenticode`: a Mac, the same four checkouts, an [Azure Artifact
+    Signing](https://learn.microsoft.com/azure/artifact-signing/) account, and
+    network access while it signs.
 
 ## Setup
 
@@ -523,6 +530,53 @@ const out = zigbuildx.Ipa.add(b, .{
   file named with `=`, or named like something the bundle already holds
   (the executable, `Info.plist`, `embedded.mobileprovision`,
   `_CodeSignature`, `Assets.car`, in any case).
+
+### Signed Windows programs (Authenticode)
+
+`Authenticode.add` signs programs built for Windows with an Azure Artifact
+Signing account (once Trusted Signing), from a Mac. Only a hash of each goes
+to Azure, never the program, and the signing key never leaves Azure.
+
+```zig
+const signed = zigbuildx.Authenticode.add(b, .{
+    .exes = &.{ cli, gui }, // -Dtarget=x86_64-windows or aarch64-windows
+    .store = "/path/to/team.zsec",
+    .account = "my-signing", // the Azure signing account's name
+    .program = "Example", // the name Windows shows
+});
+// One signed copy per program, in the same order: install these, not the programs.
+b.getInstallStep().dependOn(&b.addInstallBinFile(signed[0], "tool.exe").step);
+```
+
+- **Set up once.** In Azure: an active Public Trust certificate profile, and
+  an app registration with a client secret and the role *Artifact Signing
+  Certificate Profile Signer* on the signing account. In ZigSecrets: **New
+  Signing Keypath…**, *Windows Authenticode*, which asks for the account's
+  endpoint, profile, tenant ID, client ID and client secret; then a token over
+  `codesign/microsoft/<account>`, with **Use with Touch ID** turned on.
+- **The client secret expires** on the date chosen in Azure, and signing then
+  fails saying so: make a new one in the app registration, and put its *Value*
+  (not its Secret ID) in the store's `client-secret` entry.
+- **Each signing** asks for Touch ID or your login password, once for all the
+  programs in one `add`. It always asks: unlike an app's, a recent Touch ID
+  unlock never counts, since every PC trusts what the account signs. macOS also asks once whether the signing tool may read the token
+  (**Always Allow**), and again when the tool changes. Someone must be at the
+  Mac.
+- **Unchanged programs are not signed again,** and ask for nothing: the signed
+  copies are cached, as what a build makes is.
+- **A brief failure is retried:** when Azure or the time-stamp server is busy
+  or cannot be reached, the request is sent again a few times before the build
+  fails.
+- **Every signature is time-stamped** (by DigiCert's server), since Azure's
+  certificates last only days: a signed program stays valid after them.
+- **Nothing goes out unsigned.** With no token kept, no approval, a missing or
+  wrong item, or an answer from Azure that does not check out, the build fails
+  and says what to do.
+- **Refused:** a program not built for Windows, or already signed; two
+  programs of one name in one `add`; no store; an account name Azure would not
+  have; any host but a Mac.
+- SmartScreen may still warn about a new program at first: Microsoft says its
+  reputation builds up with downloads.
 
 ### Swift, Android and docs
 

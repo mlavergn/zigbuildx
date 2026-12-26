@@ -3,7 +3,14 @@ const zigbuildx = @import("../module.zig");
 
 /// The checkouts, each a sibling of the package (`../zigcodesign`), named as
 /// the module it holds is imported: zigcodesign, then the packages it imports.
-const SigningCheckout = enum { zigcodesign, zigcrypto, zigsecrets, zigstorage };
+const SigningCheckout = enum {
+    const Self = @This();
+
+    zigcodesign,
+    zigcrypto,
+    zigsecrets,
+    zigstorage,
+};
 
 /// Finds zigcodesign's source, and what it imports, checked out beside the
 /// package being built, and makes the module zigbuildx's signing tool links.
@@ -41,6 +48,19 @@ pub const SigningCheckouts = struct {
             std.Io.Dir.cwd().access(io, path, .{}) catch return @tagName(checkout);
         }
         return null;
+    }
+
+    /// Describes the checkout signing needs and cannot find, as the build's failure message.
+    ///
+    /// - `b`: The build graph of the package that signs.
+    /// - `name`: What is signed, to start the message with.
+    /// - `parent`: The folder the checkouts are in.
+    /// - Returns: The message, or null when every checkout is there; allocation errors.
+    pub fn problem(b: *std.Build, name: []const u8, parent: []const u8) !?[]const u8 {
+        const checkout = try Self.missing(b.allocator, b.graph.io, parent) orelse return null;
+        // A cached configure would keep the failure: run again once the folder's contents change.
+        b.dependOnDirectoryContents(b.graph.cwdRelativePath(parent));
+        return try b.allocator.print("{s}: signing links zigcodesign from its checkout, and {s}{c}{s} is missing; clone it there", .{ name, parent, std.Io.Dir.path.sep, checkout });
     }
 
     /// Makes the signing tool's root module for the build host, with zigcodesign to import.

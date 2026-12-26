@@ -39,6 +39,9 @@ pub const LazyImport = @import("lazy_import.zig").LazyImport;
 /// Finds the host tool's artifact for a consumer's build graph.
 pub const ToolArtifact = @import("tool_artifact.zig").ToolArtifact;
 
+// -----------------------------------------------------------------------------
+// Unit Tests
+
 test {
     std.testing.refAllDecls(@This());
 }
