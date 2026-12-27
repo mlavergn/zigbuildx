@@ -298,7 +298,7 @@ pub const Package = struct {
         const plain = mod.PayloadFile.file_mode;
         for (options.programs) |exe| try entries.append(allocator, .{ .path = exe.getEmittedBin(), .dest = try allocator.print("usr/bin/{s}", .{exe.name}), .mode = executable });
         if (options.app) |app| {
-            try entries.append(allocator, .{ .path = app.exe.getEmittedBin(), .dest = try allocator.print("usr/bin/{s}", .{app.linuxName()}), .mode = executable });
+            try entries.append(allocator, .{ .path = app.exe.getEmittedBin(), .dest = try allocator.print("usr/bin/{s}", .{try app.linuxName(allocator)}), .mode = executable });
             try entries.append(allocator, .{ .path = zigbuildx.platform.App.addDesktopEntry(b, app), .dest = try allocator.print("usr/{s}", .{try app.linuxDesktopPath(allocator)}), .mode = plain });
             if (app.png) |png| try entries.append(allocator, .{ .path = png, .dest = try allocator.print("usr/{s}", .{try app.linuxIconPath(allocator)}), .mode = plain });
         }

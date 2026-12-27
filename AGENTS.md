@@ -23,12 +23,12 @@ imported from other projects' `build.zig` instead of copied into each one.
   branch on `b.graph.host`, so a Windows-only mistake compiles on macOS;
   `make cross` catches it.
 - **No dependencies but zigcodesign, for signing.** `build.zig.zon`
-  `.dependencies` stays empty. `Ipa` and `Authenticode` link zigcodesign's module into a
+  `.dependencies` stays empty. `Ipa`, `Authenticode` and `DeveloperId` link zigcodesign's module into a
   second host tool from its checkout beside the consumer
   (`SigningCheckouts`), only in a build that signs; every other build
   compiles and needs none of it (decided 2026-12-25, the owner's call: a
   linked module, never a program that is run).
-- **Unsigned output, two signed outputs, no releases.** `App` makes the app,
+- **Unsigned output, three signed outputs, no releases.** `App` makes the app,
   laid out as its platform runs it (a `.app`, a desktop entry); `Package`
   wraps what the build makes in an unsigned `.deb`, `.rpm` or `.dmg`.
   Signing, notarization, publishing, and formats that are useless unsigned
@@ -36,8 +36,9 @@ imported from other projects' `build.zig` instead of copied into each one.
   which takes zigbuildx's output. 4.0.0 removed `Pkg` and `Apk`; 7.2.0
   brought the formats back as `Package`. The signed outputs are `Ipa`
   (7.4.0, at an owner's request), since an iOS or tvOS app runs nowhere
-  unsigned, and `Authenticode` (8.1.0, the owner's call, 2026-12-25), which
-  signs Windows programs with an Azure account. `Ipa` signs in process with zigcodesign's module, with an
+  unsigned, `Authenticode` (8.1.0, the owner's call, 2026-12-25), which
+  signs Windows programs with an Azure account, and `DeveloperId` (8.2.0, the
+  owner's call, 2026-12-27), which signs plain macOS programs. `Ipa` signs in process with zigcodesign's module, with an
   identity, profile and entitlements from files, or a zigsecrets store,
   the consumer names: zigbuildx keeps no key and no store. From the
   keychain it takes only the token that reads that store, through
@@ -62,12 +63,13 @@ imported from other projects' `build.zig` instead of copied into each one.
   --deny-warnings` over `build.zig` and `ZIG_DIRS`
   (default `src cli web`; only `src/` exists). Add new source roots to
   `ZIG_DIRS`.
-- `make signing`: the signing tool's tests (`src/packaging/ipa_sign.zig` and
-  `authenticode_sign.zig`),
+- `make signing`: the signing tool's tests (`src/packaging/ipa_sign.zig`,
+  `authenticode_sign.zig` and `developer_id_sign.zig`),
   which need the checkouts at `../`: `zig build test-signing
   -Dsigning-checkouts=<their folder>`. Not part of `test` or `validate`,
   which run without them; run it after changing `Ipa`, `IpaRun`, `IpaSign`,
-  `Authenticode`, `AuthenticodeSign` or `SigningCheckouts`, or when zigcodesign's API or a checkout's
+  `Authenticode`, `AuthenticodeSign`, `DeveloperId`, `DeveloperIdSign` or
+  `SigningCheckouts`, or when zigcodesign's API or a checkout's
   `build.zig` changes.
 - `make tag`: tags `v<.version>` and pushes it; `zigbuildx-pin` finds
   releases by that tag.
@@ -158,6 +160,15 @@ zig fetch --save=zigbuildx ../zigbuildx   # from the scratch package
   account, their approval, and Windows to check it
   (`Get-AuthenticodeSignature`). Afterwards search `.zig-cache` for the client
   secret.
+- **`DeveloperId`:** a scratch consumer as `Authenticode`'s, with two trivial
+  programs for `-Dtarget=aarch64-macos.26.0`, one with entitlements, and
+  throwaway identities (`zigcodesign generate-self-signed-certificate --profile
+  developer-id-application`, and `apple-development`, which is refused). Then
+  `codesign --verify --strict`, `codesign -dv --verbose=4 --entitlements -`
+  (`runtime`, never `adhoc`; a `Timestamp`), and run them; a second build signs
+  nothing again, and another certificate copied to the same path signs again;
+  `.zig-cache` holds none of the key. A throwaway identity shows
+  `TeamIdentifier=not set`: only a certificate Apple issued gives one.
 - **Android:** no SDK is installed, and none should be. Point `ANDROID_HOME`
   at a fake tree holding `ndk/<v>/toolchains/llvm/prebuilt/<host>/sysroot`;
   linking libc needs the real NDK, so check `configure` from the failing
@@ -186,11 +197,12 @@ build.zig              the public surface: re-exports Deps, Git, Xcode, Swift,
                        Platform, Package, PackageOptions, PackageFile, PackageLibrary,
                        PackageInfo, PackageProduct, Install, InstallOptions,
                        InstallType, UserInstall, UserInstallOptions, Ipa, IpaOptions, IpaSigning, IpaOutput,
-                       Authenticode, AuthenticodeOptions and Docs;
+                       Authenticode, AuthenticodeOptions, DeveloperId, DeveloperIdOptions,
+                       DeveloperIdProgram and Docs;
                        installs the host tool (and, with `-Dsigning-checkouts`, the signing tool)
 src/module.zig         the barrel the tests compile: each folder as a namespace
 src/tool.zig           Tool: the host tool's main and command dispatch
-src/signing_tool.zig   the signing tool's main: `ipa` and `authenticode` with zigcodesign linked in (not in the barrel)
+src/signing_tool.zig   the signing tool's main: `ipa`, `authenticode` and `developer-id` with zigcodesign linked in (not in the barrel)
 src/deps/              dependencies, distribution builds and vendoring
   deps.zig             Deps: the entry points (clone, sync, update, pin, restore)
   sync.zig             Sync: one run over the manifests, siblings and worktrees
@@ -244,6 +256,10 @@ src/packaging/         installable packages of what the build makes
   authenticode.zig     Authenticode: `Authenticode.add`, Windows programs signed by an Azure
                        account (AuthenticodeOptions beside it)
   authenticode_sign.zig AuthenticodeSign: the signing tool's `authenticode` command (signing
+                       tool alone, not in the barrel)
+  developer_id.zig     DeveloperId: `DeveloperId.add`, macOS programs signed with a Developer ID
+                       (DeveloperIdOptions, DeveloperIdProgram beside it)
+  developer_id_sign.zig DeveloperIdSign: the signing tool's `developer-id` command (signing
                        tool alone, not in the barrel)
   signing_checkouts.zig SigningCheckouts: finds zigcodesign's checkouts and makes
                        the module the signing tool links
@@ -325,11 +341,16 @@ additions to ZIGSTYLE:
   omitted only for plain `void` and `noreturn`; an error union states its
   errors there (`- Returns: IO errors.`). Why a line does something
   non-obvious, such as a Zig 0.17 workaround, is a `//` comment on that line.
-- **`signing_tool.zig` imports `packaging/ipa_sign.zig` and
-  `packaging/authenticode_sign.zig` directly** (B.4.b): the barrel cannot name them (see *The signing tool*).
+- **`signing_tool.zig` imports `packaging/ipa_sign.zig`,
+  `packaging/authenticode_sign.zig` and `packaging/developer_id_sign.zig`
+  directly, and `developer_id_sign.zig` `ipa_sign.zig`,** whose file loading,
+  entitlements and identity checks, wording and time-stamp server it shares
+  (B.4.b): the barrel cannot name them (see *The signing tool*).
 - **zigcodesign's types are spelled through its namespaces**
   (`zigcodesign.certificate.SigningCertificates`), against B.4.b's flat
-  spelling, since its root re-exports none flat; its zigsecrets likewise.
+  spelling, since its root re-exports none flat; its zigsecrets likewise, in
+  full each time (`zigcodesign.secrets.zigsecrets.store.SecretStore`), never
+  through a local `const zigsecrets` (B.4.a), in tests too.
 - **Test helpers live on a `Test…` struct** (C.1.a, C.1.d) below the
   `// Unit Tests` divider (`TestVendor.extract`), never as free functions.
 - **`// SAFETY:`** above every `undefined` field, saying what populates it.
@@ -631,7 +652,9 @@ additions to ZIGSTYLE:
   `bin/<linux name>`, `share/applications/<linux name>.desktop` and a 256×256
   `share/icons/hicolor` PNG, under `linux_subdir` when set; anything else gets
   the artifact alone. The Linux name (`AppBundle.linuxName`) is `linux_name`,
-  else `name`; it also gives `Exec=`, `Icon=` and `StartupWMClass=`, while
+  else `name` with ASCII letters in lowercase and a hyphen for each space
+  (never `product_slug`, which names a config directory programs may share,
+  and is often the command-line program's name); it also gives `Exec=`, `Icon=` and `StartupWMClass=`, while
   the desktop entry's `Name=` stays `name`, what people see. Unsigned:
   signing is the packager's. Both version keys are `version` without a
   `-`/`+` suffix; `LSMinimumSystemVersion` is the target
@@ -860,9 +883,13 @@ additions to ZIGSTYLE:
   wildcard `application-identifier` bound to `TEAM.<identifier>` wherever
   it appears as a string (`keychain-access-groups` too;
   `IpaRun.boundEntitlements`); then an `IpaSignature` goes to the signer
-  (`IpaSigner`), which signs in place: with the identity (the
-  certificate PEM when it holds `-----BEGIN`, else DER), else ad hoc, a
-  Simulator's included, reading neither store nor token. An identity asked
+  (`IpaSigner`), which signs in place: with the identity, else ad hoc, a
+  Simulator's included, reading neither store nor token. Files are loaded by
+  `IpaSign.loadFiles`, for `DeveloperId` too: the key from its file alone, the
+  certificate (PEM when it holds `-----BEGIN`, else DER) from its, so one PEM
+  may be named for both; zigcodesign refuses two keys. Entitlements that are no
+  plist dictionary fail first (`expectEntitlements`), before anyone is asked. A
+  time stamp may take `IpaSign.stall_seconds`, retries included. An identity asked
   for is checked once loaded, whichever way it came
   (`IpaSign.expectIdentity`): zigcodesign skips a PEM block it cannot read,
   signs ad hoc with no key, never compares the key with the certificate and
@@ -892,11 +919,14 @@ additions to ZIGSTYLE:
   not plain numbers.
 - **The signing tool (`ToolArtifact.addSigning`):** `zigbuildx-signing`,
   rooted at `src/signing_tool.zig`: the `ipa` command with an `IpaSign` as
-  its signer (`IpaSigner`), and `authenticode` (`AuthenticodeSign`). zigbuildx's `build.zig` declares it only when its option
+  its signer (`IpaSigner`), `authenticode` (`AuthenticodeSign`) and
+  `developer-id` (`DeveloperIdSign`). zigbuildx's `build.zig` declares it only when its option
   `signing-checkouts` names the folder of the checkouts, which `Ipa.add`
-  passes when `signing` is not null and `Authenticode.add` always, so it is a second instance of the
+  passes when `signing` is not null and `Authenticode.add` and
+  `DeveloperId.add` always, so it is a second instance of the
   zigbuildx dependency beside the plain tool's. The barrel never names
-  `signing_tool.zig`, `ipa_sign.zig` or `authenticode_sign.zig`: a build runner and the tests compile
+  `signing_tool.zig`, `ipa_sign.zig`, `authenticode_sign.zig` or
+  `developer_id_sign.zig`: a build runner and the tests compile
   the barrel, and have no zigcodesign. The plain tool has no signer and
   refuses `--sign`. `SigningCheckouts` makes the modules (zigcodesign, and
   zigcrypto, zigsecrets, zigstorage, which it imports) from their roots at
@@ -947,6 +977,28 @@ additions to ZIGSTYLE:
   `SigningCheckouts.problem` names a missing checkout, for `Ipa` too. The
   account's name is checked again there and in zigcodesign, as it becomes part
   of a URL and of an entry's name.
+- **`DeveloperId` (`DeveloperId.add`):** `Authenticode`'s shape, for macOS: one
+  run of the hardened tool, `developer-id (--store= --team= |
+  --certificate= --key=) (--in= --identifier= [--entitlements=] --out=)…`, with
+  no side effects, so an unchanged program keeps its signed copy. The
+  identity's paths are plain arguments, never copied into the cache; the
+  certificate's file is an input too, so another one at the same path signs
+  again (only its hash is kept, and a key in the same PEM is too random to be
+  found from it). The key's file and a store are not: a store's identity
+  replaced signs nothing again until `.zig-cache` is deleted, since any entry
+  saved in the store would ask for approval. An entitlements file is an input,
+  so editing it signs again. The tool, in
+  order: checks each file is a macOS Mach-O (`KindResolver.inspect`) and its
+  entitlements a plist, before anyone is asked; loads the identity (`StoreIdentity.load`, which
+  picks `developerid-app` for a Mac's program, or the files); checks it as
+  `Ipa` does (`IpaSign.expectIdentity`) and that it is marked for Developer ID
+  Application, since another certificate signs just as well and is refused
+  only on other Macs (the mark alone, not that Apple issued it: a throwaway
+  identity passes, as the checks above need); signs each through zigcodesign's `Sign` with the `runtime`
+  flag and Apple's time stamp. The token is the one zigsecrets keeps for
+  `apple/<team ID>`, the team's Mac programs (`SigningToken.macTeam`), which
+  `SecretsConfig.forApp` takes as it does a bundle ID; it covers that team
+  alone, and always asks, as Windows programs do.
 - **The upload (`IpaOptions.upload`, `--upload`, `IpaUpload`):** after the
   `.ipa` is packed, `altool --validate-app`, then `--upload-app`. The store's
   App Store Connect key (`StoreIdentity.apiKey`) is read as the app is
@@ -1046,7 +1098,22 @@ additions to ZIGSTYLE:
 - **rpm 6 refuses unsigned packages** (`%_pkgverify_level` is `all`):
   `rpm -i` fails with "no signature" unless given `--nosignature`, while
   `dnf install ./x.rpm` warns and installs. Signing stays a packager's.
-- **Compatibility:** 8.1.0 adds `Authenticode`, `AuthenticodeOptions` and the
+- **Compatibility:** 8.3.0 names an app's Linux files `name` in lowercase with
+  hyphens for spaces where `linux_name` is empty (`bin/hello-world`, where it
+  was `bin/Hello World`), so a consumer that sets none gets new names, and one
+  whose name then matches its command-line program's must set `linux_name`.
+  `AppBundle.linuxName` takes an allocator and returns an owned name. Nothing
+  else changes. 8.2.0 adds `DeveloperId`, `DeveloperIdOptions`,
+  `DeveloperIdProgram` and the signing tool's `developer-id` command; the tool
+  changed, so macOS asks once more whether it may read a kept token. Signing
+  needs zigsecrets and zigcodesign checkouts from 2026-12-27 or later (1.9.0's
+  zigsecrets has no `SigningToken.macTeam`, 2.1.0's zigcodesign no
+  `SignOptions.timestamp_stall_seconds`). `App.isValidIdentifier` now wants
+  reverse DNS, as its messages always said: an `App`, `Ipa` or
+  `product_bundle_identifier` of one part (`hello`) or with an empty one
+  (`com..hello`) is refused. `Ipa` takes one PEM for the certificate and key,
+  and fails when Apple's time-stamp server takes over a minute. Nothing else
+  changes. 8.1.0 adds `Authenticode`, `AuthenticodeOptions` and the
   signing tool's `authenticode` command, and runs `ipa` from a copy of the
   tool signed with the hardened runtime, so macOS asks once more whether it may
   read a kept token. Signing needs zigcodesign and zigsecrets checkouts from
@@ -1161,11 +1228,11 @@ reaches `std.debug.print` does not compile for Apple's other platforms.
   `wixl` builds one only from WiX source, and no in-process MSI writer
   exists.
 - **Rejected for `Package`:** signing of any kind, notarization, `.pkg` and
-  `.apk` (a packager's, under *Unsigned output, two signed outputs,
+  `.apk` (a packager's, under *Unsigned output, three signed outputs,
   no releases*); install scripts; a `/usr/local` or `/opt` layout (policy
   forbids the first, and launchers find no desktop entry in either).
 - **Rejected for `App`:** signing (ad hoc included) and notarization (a
-  packager's, under *Unsigned output, two signed outputs, no releases*); a
+  packager's, under *Unsigned output, three signed outputs, no releases*); a
   universal `lipo` bundle; `Exec=` arguments other than the `opens` field
   code; a `linux_subdir` for other targets.
 - **`Ipa` beyond an iOS or tvOS app:** visionOS and watchOS (`IpaPlatform`
@@ -1179,6 +1246,12 @@ reaches `std.debug.print` does not compile for Apple's other platforms.
 - **`Authenticode` beyond programs on a Mac:** `.dll` and `.msi` files (zigcodesign
   signs both), a build server or a Windows or Linux host (the account's token
   is in a Mac's keychain, and someone must approve), and Azure Key Vault are
+  not built.
+- **`DeveloperId`, still to check:** it has signed programs with throwaway
+  identities from files, time-stamped by Apple and accepted by `codesign
+  --verify --strict` (2026-12-27), and from a store in its tests. Not yet: a
+  real Developer ID, a real store under Touch ID, and notarizing the result.
+- **`DeveloperId` beyond programs:** an `.app`, a `.dylib` and notarization are
   not built.
 - **Rejected for `Ipa`:** an identity from a keychain (only the token that
   reads a store's is kept there), and an upload of anything but the app it signed.

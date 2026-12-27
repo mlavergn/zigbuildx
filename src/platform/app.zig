@@ -44,7 +44,7 @@ pub const AppOpens = enum {
 pub const AppBundle = struct {
     const Self = @This();
     /// The app's name, as people see it: `Hello` builds `Hello.app/Contents/MacOS/Hello`,
-    /// and the desktop entry's `Name`; on Linux the files too, unless `linux_name` is set.
+    /// and the desktop entry's `Name`; the Linux files' name comes from it too, unless `linux_name` is set.
     name: []const u8,
     /// The bundle identifier, reverse DNS (`com.example.hello`): `CFBundleIdentifier`.
     identifier: []const u8,
@@ -80,15 +80,20 @@ pub const AppBundle = struct {
     linux_subdir: []const u8 = "",
     /// The name the Linux layout's files take, as Linux names them (`hello`
     /// gives `bin/hello`, `hello.desktop`, the icon `hello.png`, and the
-    /// window class `StartupWMClass` expects, the executable's name); empty for `name`.
+    /// window class `StartupWMClass` expects, the executable's name); empty for
+    /// `name` in lowercase with hyphens for spaces (`Hello World` gives `hello-world`).
     linux_name: []const u8 = "",
 
     /// The name the Linux layout's files take.
     ///
     /// - `self`: The app.
-    /// - Returns: `linux_name`, or `name` when it is empty.
-    pub fn linuxName(self: *const Self) []const u8 {
-        return if (self.linux_name.len != 0) self.linux_name else self.name;
+    /// - `allocator`: Owns the name.
+    /// - Returns: `linux_name`, or when it is empty `name` with ASCII letters in lowercase and a hyphen for each space; allocation errors.
+    pub fn linuxName(self: *const Self, allocator: std.mem.Allocator) ![]u8 {
+        if (self.linux_name.len != 0) return allocator.dupe(u8, self.linux_name);
+        const file_name = try allocator.alloc(u8, self.name.len);
+        for (self.name, file_name) |from, *to| to.* = if (std.ascii.isWhitespace(from)) '-' else std.ascii.toLower(from);
+        return file_name;
     }
 
     /// The desktop entry's path under a Linux prefix.
@@ -97,7 +102,9 @@ pub const AppBundle = struct {
     /// - `allocator`: Owns the path.
     /// - Returns: `share/applications/<linux name>.desktop`; allocation errors.
     pub fn linuxDesktopPath(self: *const Self, allocator: std.mem.Allocator) ![]u8 {
-        return allocator.print("{s}/{s}.desktop", .{ App.linux_applications, self.linuxName() });
+        const file_name = try self.linuxName(allocator);
+        defer allocator.free(file_name);
+        return allocator.print("{s}/{s}.desktop", .{ App.linux_applications, file_name });
     }
 
     /// The icon's path under a Linux prefix.
@@ -106,14 +113,16 @@ pub const AppBundle = struct {
     /// - `allocator`: Owns the path.
     /// - Returns: `share/icons/hicolor/256x256/apps/<linux name>.png`; allocation errors.
     pub fn linuxIconPath(self: *const Self, allocator: std.mem.Allocator) ![]u8 {
-        return allocator.print("{s}/{s}/apps/{s}.png", .{ App.linux_icon_theme, App.linux_icon_size, self.linuxName() });
+        const file_name = try self.linuxName(allocator);
+        defer allocator.free(file_name);
+        return allocator.print("{s}/{s}/apps/{s}.png", .{ App.linux_icon_theme, App.linux_icon_size, file_name });
     }
 };
 
 /// Installs a GUI executable the way its platform expects.
 ///
 /// A macOS target gets a `<name>.app` bundle at the top of the prefix,
-/// installed unsigned; a Linux target gets `bin/<name>`, a desktop entry and an
+/// installed unsigned; a Linux target gets `bin/<linux name>`, a desktop entry and an
 /// icon under `share/`; any other target gets the executable alone.
 pub const App = struct {
     const Self = @This();
@@ -213,10 +222,11 @@ pub const App = struct {
     /// - `options`: The app.
     /// - Returns: The entry; the step writing it fails while the options have a problem.
     pub fn addDesktopEntry(b: *std.Build, options: AppBundle) std.Build.LazyPath {
+        const file_name = options.linuxName(b.allocator) catch @panic("OOM");
         const files = b.addWriteFiles();
-        files.step.name = b.fmt("desktop entry {s}", .{options.linuxName()});
+        files.step.name = b.fmt("desktop entry {s}", .{file_name});
         if (Self.addProblemFail(b, options)) |fail| files.step.dependOn(fail);
-        return files.add(b.fmt("{s}.desktop", .{options.linuxName()}), Self.desktopText(b.allocator, options) catch @panic("OOM"));
+        return files.add(b.fmt("{s}.desktop", .{file_name}), Self.desktopText(b.allocator, options) catch @panic("OOM"));
     }
 
     /// Reports whether `name` is usable as an app's name: the `.app`, the Linux executable and desktop entry.
@@ -231,11 +241,15 @@ pub const App = struct {
     /// Reports whether `identifier` is usable as `CFBundleIdentifier`.
     ///
     /// - `identifier`: The identifier.
-    /// - Returns: `true` when it is non-empty and only letters, digits, `.` and `-`.
+    /// - Returns: `true` when it is reverse DNS: two or more parts joined by `.`, none empty, each only letters, digits and `-`.
     pub fn isValidIdentifier(identifier: []const u8) bool {
-        if (identifier.len == 0) return false;
-        for (identifier) |c| if (!std.ascii.isAlphanumeric(c) and c != '.' and c != '-') return false;
-        return true;
+        var count: usize = 0;
+        var parts = std.mem.splitScalar(u8, identifier, '.');
+        while (parts.next()) |part| : (count += 1) {
+            if (part.len == 0) return false;
+            for (part) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '-') return false;
+        }
+        return count >= 2;
     }
 
     /// Describes the first thing wrong with what names a bundle, for any platform's bundle.
@@ -335,9 +349,10 @@ pub const App = struct {
     /// - Returns: The executable's install step, which depends on the others.
     fn addLinuxInstall(b: *std.Build, options: AppBundle) *std.Build.Step {
         const subdir = options.linux_subdir;
+        const file_name = options.linuxName(b.allocator) catch @panic("OOM");
         const bin = Self.linuxPath(b.allocator, subdir, "bin") catch @panic("OOM");
-        const install = b.addInstallArtifact(options.exe, .{ .dest_dir = .{ .override = .{ .custom = bin } }, .dest_sub_path = options.linuxName() });
-        const desktop_name = b.fmt("{s}.desktop", .{options.linuxName()});
+        const install = b.addInstallArtifact(options.exe, .{ .dest_dir = .{ .override = .{ .custom = bin } }, .dest_sub_path = file_name });
+        const desktop_name = b.fmt("{s}.desktop", .{file_name});
         const desktop = b.addWriteFiles().add(desktop_name, Self.desktopText(b.allocator, options) catch @panic("OOM"));
         const applications = Self.linuxPath(b.allocator, subdir, options.linuxDesktopPath(b.allocator) catch @panic("OOM")) catch @panic("OOM");
         const install_desktop = b.addInstallFile(desktop, applications);
@@ -480,7 +495,8 @@ pub const App = struct {
             try text.print(allocator, "Comment={s}\n", .{comment});
         }
         // Quoted when it holds a space or another reserved character; `problem` refuses what quotes would escape.
-        const file_name = options.linuxName();
+        const file_name = try options.linuxName(allocator);
+        defer allocator.free(file_name);
         const quote = if (std.mem.findAny(u8, file_name, Self.exec_reserved) != null) "\"" else "";
         try text.print(allocator, "Exec={s}{s}{s}{s}\n", .{ quote, file_name, quote, options.opens.execSuffix() });
         if (options.png != null) try text.print(allocator, "Icon={s}\n", .{file_name});
@@ -528,7 +544,7 @@ test "isValidName refuses what cannot name a file or a desktop entry's Exec" {
 test "isValidIdentifier accepts reverse DNS only" {
     try std.testing.expect(App.isValidIdentifier("com.example.hello"));
     try std.testing.expect(App.isValidIdentifier("com.example.hello-app2"));
-    for ([_][]const u8{ "", "com.example.hello app", "com/example", "com.example.héllo", "com_example" }) |identifier| {
+    for ([_][]const u8{ "", "com.example.hello app", "com/example", "com.example.héllo", "com_example", "hello", "-", ".", "...", "com.", ".com", "com..hello" }) |identifier| {
         try std.testing.expect(!App.isValidIdentifier(identifier));
     }
 }
@@ -673,8 +689,8 @@ test "desktopText writes the entry, leaving out an empty comment, a missing icon
         \\[Desktop Entry]
         \\Type=Application
         \\Name=Hello
-        \\Exec=Hello
-        \\StartupWMClass=Hello
+        \\Exec=hello
+        \\StartupWMClass=hello
         \\Terminal=false
         \\Categories=Development;
         \\
@@ -693,9 +709,9 @@ test "desktopText writes the entry, leaving out an empty comment, a missing icon
         \\Type=Application
         \\Name=Hello
         \\Comment=Says hello
-        \\Exec=Hello %f
-        \\Icon=Hello
-        \\StartupWMClass=Hello
+        \\Exec=hello %f
+        \\Icon=hello
+        \\StartupWMClass=hello
         \\Terminal=false
         \\Categories=Utility;
         \\MimeType=text/plain;inode/directory;
@@ -706,11 +722,11 @@ test "desktopText writes the entry, leaving out an empty comment, a missing icon
 test "desktopText gives Exec the field code of what the app opens" {
     const allocator = std.testing.allocator;
     const cases = [_]struct { AppOpens, []const u8 }{
-        .{ .nothing, "\nExec=Hello\n" },
-        .{ .file, "\nExec=Hello %f\n" },
-        .{ .files, "\nExec=Hello %F\n" },
-        .{ .url, "\nExec=Hello %u\n" },
-        .{ .urls, "\nExec=Hello %U\n" },
+        .{ .nothing, "\nExec=hello\n" },
+        .{ .file, "\nExec=hello %f\n" },
+        .{ .files, "\nExec=hello %F\n" },
+        .{ .url, "\nExec=hello %u\n" },
+        .{ .urls, "\nExec=hello %U\n" },
     };
     for (cases) |case| {
         var bundle = TestApp.bundle();
@@ -721,20 +737,38 @@ test "desktopText gives Exec the field code of what the app opens" {
     }
 
     var quoted = TestApp.bundle();
-    quoted.name = "Zig App";
+    quoted.linux_name = "Zig App";
     quoted.opens = .file;
     const text = try App.desktopText(allocator, quoted);
     defer allocator.free(text);
     try std.testing.expect(std.mem.find(u8, text, "\nExec=\"Zig App\" %f\n") != null);
 }
 
-test "linux_name names the Linux files and the window class, name what people see" {
+test "linuxName takes linux_name as given, else name in lowercase with hyphens" {
+    const allocator = std.testing.allocator;
+    const cases = [_]struct { []const u8, []const u8, []const u8 }{
+        .{ "Hello", "", "hello" },
+        .{ "Zig App", "", "zig-app" },
+        .{ "Zig  App\t2", "", "zig--app-2" },
+        .{ "Café Noir", "", "café-noir" },
+        .{ "Zig App", "ZigApp", "ZigApp" },
+    };
+    for (cases) |case| {
+        var bundle = TestApp.bundle();
+        bundle.name = case[0];
+        bundle.linux_name = case[1];
+        const file_name = try bundle.linuxName(allocator);
+        defer allocator.free(file_name);
+        try std.testing.expectEqualStrings(case[2], file_name);
+        try std.testing.expectEqual(null, try App.problem(allocator, bundle));
+    }
+}
+
+test "the Linux name names the files and the window class, name what people see" {
     const allocator = std.testing.allocator;
     var bundle = TestApp.bundle();
     bundle.name = "Zig App";
-    bundle.linux_name = "zig-app";
     bundle.png = std.Build.LazyPath.zig_lib;
-    try std.testing.expectEqualStrings("zig-app", bundle.linuxName());
     const text = try App.desktopText(allocator, bundle);
     defer allocator.free(text);
     for ([_][]const u8{ "\nName=Zig App\n", "\nExec=zig-app\n", "\nIcon=zig-app\n", "\nStartupWMClass=zig-app\n" }) |line| {
@@ -749,7 +783,7 @@ test "linux_name names the Linux files and the window class, name what people se
 test "the desktop entry's and icon's paths take the Linux name" {
     const allocator = std.testing.allocator;
     var bundle = TestApp.bundle();
-    bundle.linux_name = "zig-app";
+    bundle.name = "Zig App";
     const desktop = try bundle.linuxDesktopPath(allocator);
     defer allocator.free(desktop);
     try std.testing.expectEqualStrings("share/applications/zig-app.desktop", desktop);
@@ -770,6 +804,7 @@ test "desktopText quotes an Exec name with a space and escapes a comment's backs
     const allocator = std.testing.allocator;
     var bundle = TestApp.bundle();
     bundle.name = "Zig App";
+    bundle.linux_name = "Zig App";
     bundle.comment = "C:\\Temp";
     const text = try App.desktopText(allocator, bundle);
     defer allocator.free(text);

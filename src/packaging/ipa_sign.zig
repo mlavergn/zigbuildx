@@ -13,6 +13,10 @@ pub const IpaSign = struct {
     const Self = @This();
     /// Apple's time-stamp server, which an identity's signature is stamped by; zigcodesign's own default.
     pub const timestamp_url = "http://timestamp.apple.com/ts01";
+    /// How long that server may take over one signature, in seconds, before the build fails.
+    pub const stall_seconds: u32 = 60;
+    /// The longest reason logged for a failure; a longer one is cut short.
+    const max_reason_bytes = 1024;
 
     /// The process's allocator, IO and environment.
     process_init: std.process.Init,
@@ -52,7 +56,7 @@ pub const IpaSign = struct {
     /// - `out`: Where the signed copy goes; its name is the signature's identifier.
     /// - Returns: `error.IpaFailed` with the reason logged.
     pub fn harden(allocator: std.mem.Allocator, io: std.Io, environ: std.process.Environ, program: []const u8, out: []const u8) error{IpaFailed}!void {
-        var reason: [1024]u8 = undefined;
+        var reason: [Self.max_reason_bytes]u8 = undefined;
         const paths = [_]zigcodesign.config.PathConfig{.{ .binary_identifier = std.Io.Dir.path.basename(out), .code_signature_flags = &.{"runtime"} }};
         Self.signAdHoc(allocator, io, environ, .{ .paths = &paths, .timestamp_url = "none", .input_path = program, .output_path = out }) catch |err| {
             log.err("cannot sign {s}: {s}", .{ std.Io.Dir.path.basename(program), Self.describe(err, &reason) });
@@ -74,6 +78,85 @@ pub const IpaSign = struct {
         if (own or telling) std.log.defaultLog(level, scope, format, args);
     }
 
+    /// Loads an identity from its files, each read once and zeroed. One PEM holding both may be named for each.
+    ///
+    /// - `certificates`: Receives the key and the certificate.
+    /// - `certificate`: The certificate's file, DER or PEM.
+    /// - `key`: The key's file, PEM.
+    /// - Returns: `error.CliGeneralError` naming a file that cannot be read; PEM, key and certificate errors.
+    pub fn loadFiles(certificates: *zigcodesign.certificate.SigningCertificates, certificate: []const u8, key: []const u8) !void {
+        // The key is taken from its own file alone, and the certificate from its: either may hold both, and two keys sign nothing.
+        var keys = try zigcodesign.certificate.SigningCertificates.init(certificates.allocator, certificates.fs);
+        defer keys.deinit();
+        const key_data = try Self.readFile(certificates.fs, key);
+        defer zigcodesign.secrets.zigsecrets.crypto.Secure.free(certificates.fs.allocator, key_data);
+        try keys.addPem(key_data, key);
+        const data = try Self.readFile(certificates.fs, certificate);
+        defer zigcodesign.secrets.zigsecrets.crypto.Secure.free(certificates.fs.allocator, data);
+        if (std.mem.find(u8, data, "-----BEGIN") != null) {
+            try certificates.addPem(data, certificate);
+        } else {
+            try certificates.addCertificateDer(data);
+        }
+        std.mem.swap(std.ArrayList(*zigcodesign.certificate.InMemoryPrivateKey), &certificates.keys, &keys.keys);
+    }
+
+    /// Fails unless a file is an entitlements plist, so a bad one is named before anyone is asked to approve.
+    ///
+    /// - `allocator`: Allocator for the parse.
+    /// - `fs`: Reads the file.
+    /// - `path`: The file.
+    /// - Returns: `error.CliGeneralError` naming the file and what is wrong; allocation errors.
+    pub fn expectEntitlements(allocator: std.mem.Allocator, fs: *const zigcodesign.fs.FileSystem, path: []const u8) !void {
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        defer arena.deinit();
+        const data = try Self.readFile(fs, path);
+        defer fs.allocator.free(data);
+        const value = zigcodesign.plist.Value.parseXml(arena.allocator(), data) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => return zigcodesign.AppError.fail(error.CliGeneralError, "the entitlements in {s} are not an XML plist [{t}]", .{ path, err }),
+        };
+        if (value != .dictionary) return zigcodesign.AppError.fail(error.CliGeneralError, "the entitlements in {s} are not a dictionary", .{path});
+    }
+
+    /// Fails unless an identity was loaded whose key is its certificate's, in date.
+    ///
+    /// - `allocator`: Allocator for the comparison.
+    /// - `loaded`: The identity.
+    /// - `certificates`: What it was loaded from, its certificate first.
+    /// - `key_name`: The key's file, or what else to call it in the message.
+    /// - `now_s`: Now, Unix seconds.
+    /// - Returns: `error.CliGeneralError` naming what is wrong; allocation and certificate errors.
+    pub fn expectIdentity(allocator: std.mem.Allocator, loaded: *const zigcodesign.certificate.LoadedIdentity, certificates: *const zigcodesign.certificate.SigningCertificates, key_name: []const u8, now_s: i64) !void {
+        // zigcodesign skips a PEM block it does not read (an encrypted key, say), and with no key signs ad hoc.
+        const key = loaded.key orelse
+            return zigcodesign.AppError.fail(error.CliGeneralError, "{s} is not one that can sign: it must be an unencrypted PKCS#8 PEM, as `openssl pkcs8 -topk8 -nocrypt` writes it", .{key_name});
+        // A key is only loaded with a certificate.
+        var certificate = try zigcodesign.certificate.AppleCertificate.init(allocator, certificates.certs.items[0]);
+        defer certificate.deinit();
+        const public_key = try key.key.publicKeyDataOwned();
+        defer key.key.allocator.free(public_key);
+        if (!std.mem.eql(u8, public_key, try certificate.x509.getPublicKeyBytes())) return zigcodesign.AppError.fail(error.CliGeneralError, "the key is not the certificate's: they are from different identities", .{});
+        if (certificate.timeConstraintsValid(now_s)) return;
+        // SAFETY: writeRfc3339 writes it before it is read.
+        var date: [32]u8 = undefined;
+        var writer = std.Io.Writer.fixed(&date);
+        const expired = now_s > certificate.notAfter();
+        try zigcodesign.certificate.AppleCertificate.writeRfc3339(if (expired) certificate.notAfter() else certificate.notBefore(), &writer);
+        return zigcodesign.AppError.fail(error.CliGeneralError, "the certificate {s} {s}", .{ if (expired) "expired on" else "is not valid until", writer.buffered() });
+    }
+
+    /// Returns why zigcodesign failed.
+    ///
+    /// - `err`: Its error.
+    /// - `buffer`: Holds the text; a longer reason is cut short.
+    /// - Returns: The reason, a slice of `buffer`.
+    pub fn describe(err: anyerror, buffer: []u8) []const u8 {
+        var writer = std.Io.Writer.fixed(buffer);
+        zigcodesign.AppError.describe(err, &writer) catch |cut| log.debug("the reason did not fit [{any}]", .{cut});
+        return writer.buffered();
+    }
+
     /// Signs `signature.app` in place.
     ///
     /// - `context`: The signer.
@@ -81,7 +164,7 @@ pub const IpaSign = struct {
     /// - Returns: `error.IpaFailed` with the reason logged.
     fn sign(context: *anyopaque, signature: mod.IpaSignature) error{IpaFailed}!void {
         const self: *Self = @ptrCast(@alignCast(context));
-        var reason: [1024]u8 = undefined;
+        var reason: [Self.max_reason_bytes]u8 = undefined;
         self.deinit();
         self.api_key = Self.run(self.process_init.gpa, self.process_init.io, self.process_init.minimal.environ, signature, Self.timestamp_url) catch |err| {
             log.err("cannot sign {s}: {s}", .{ std.Io.Dir.path.basename(signature.app), Self.describe(err, &reason) });
@@ -119,6 +202,18 @@ pub const IpaSign = struct {
         try command.run(options, null, null);
     }
 
+    /// Reads a file the build names.
+    ///
+    /// - `fs`: Reads the file; its allocator owns the contents.
+    /// - `path`: The file.
+    /// - Returns: The contents; `error.CliGeneralError` naming a file that cannot be read; allocation errors.
+    fn readFile(fs: *const zigcodesign.fs.FileSystem, path: []const u8) ![]u8 {
+        return fs.readCredential(path) catch |err| switch (err) {
+            error.OutOfMemory, error.CliGeneralError => return err,
+            else => return zigcodesign.AppError.fail(error.CliGeneralError, "cannot read {s} [{t}]", .{ path, err }),
+        };
+    }
+
     /// Loads the identity and signs; with an upload to come, reads its key first, so a missing one costs no signature.
     ///
     /// - `allocator`: Allocator for the signing work.
@@ -132,6 +227,7 @@ pub const IpaSign = struct {
         errdefer if (api_key) |*key| key.deinit();
         var fs = try zigcodesign.fs.FileSystem.init(allocator, io, environ);
         defer fs.deinit();
+        if (signature.entitlements.len != 0) try Self.expectEntitlements(allocator, &fs, signature.entitlements);
         var certificates = try zigcodesign.certificate.SigningCertificates.init(allocator, &fs);
         defer certificates.deinit();
         var profiles = try zigcodesign.signing.ProvisioningProfiles.init(allocator);
@@ -145,10 +241,7 @@ pub const IpaSign = struct {
                 return zigcodesign.AppError.fail(error.SecretsStore, "a Simulator build is signed ad hoc, never from the store", .{});
             }
         } else if (signature.certificate.len != 0) {
-            const pem = [_][]const u8{ signature.key, signature.certificate };
-            const der = [_][]const u8{signature.certificate};
-            const source: zigcodesign.certificate.CertificateSource = if (signature.certificate_is_pem) .{ .pem_files = &pem } else .{ .pem_files = pem[0..1], .certificate_der_files = &der };
-            try certificates.resolve(&source, false);
+            try Self.loadFiles(&certificates, signature.certificate, signature.key);
         }
         var loaded = try zigcodesign.certificate.LoadedIdentity.init(allocator, io, &certificates);
         defer loaded.deinit();
@@ -162,37 +255,11 @@ pub const IpaSign = struct {
         try command.run(.{
             .paths = if (signature.entitlements.len != 0) &paths else &.{},
             .timestamp_url = timestamp,
+            .timestamp_stall_seconds = Self.stall_seconds,
             .input_path = signature.app,
             .provisioning_profiles = &profiles,
         }, &loaded, &cms);
         return api_key;
-    }
-
-    /// Fails unless an identity was loaded whose key is its certificate's, in date.
-    ///
-    /// - `allocator`: Allocator for the comparison.
-    /// - `loaded`: The identity.
-    /// - `certificates`: What it was loaded from, its certificate first.
-    /// - `key_name`: The key's file, or what else to call it in the message.
-    /// - `now_s`: Now, Unix seconds.
-    /// - Returns: `error.CliGeneralError` naming what is wrong; allocation and certificate errors.
-    fn expectIdentity(allocator: std.mem.Allocator, loaded: *const zigcodesign.certificate.LoadedIdentity, certificates: *const zigcodesign.certificate.SigningCertificates, key_name: []const u8, now_s: i64) !void {
-        // zigcodesign skips a PEM block it does not read (an encrypted key, say), and with no key signs ad hoc.
-        const key = loaded.key orelse
-            return zigcodesign.AppError.fail(error.CliGeneralError, "{s} is not one that can sign: it must be an unencrypted PKCS#8 PEM, as `openssl pkcs8 -topk8 -nocrypt` writes it", .{key_name});
-        // A key is only loaded with a certificate.
-        var certificate = try zigcodesign.certificate.AppleCertificate.init(allocator, certificates.certs.items[0]);
-        defer certificate.deinit();
-        const public_key = try key.key.publicKeyDataOwned();
-        defer key.key.allocator.free(public_key);
-        if (!std.mem.eql(u8, public_key, try certificate.x509.getPublicKeyBytes())) return zigcodesign.AppError.fail(error.CliGeneralError, "the key is not the certificate's: they are from different identities", .{});
-        if (certificate.timeConstraintsValid(now_s)) return;
-        // SAFETY: writeRfc3339 writes it before it is read.
-        var date: [32]u8 = undefined;
-        var writer = std.Io.Writer.fixed(&date);
-        const expired = now_s > certificate.notAfter();
-        try zigcodesign.certificate.AppleCertificate.writeRfc3339(if (expired) certificate.notAfter() else certificate.notBefore(), &writer);
-        return zigcodesign.AppError.fail(error.CliGeneralError, "the certificate {s} {s}", .{ if (expired) "expired on" else "is not valid until", writer.buffered() });
     }
 
     /// Fails unless a provisioning profile holds the signing certificate and is in date.
@@ -209,17 +276,6 @@ pub const IpaSign = struct {
         // No team: with one, zigcodesign takes a distribution identity for the App Store's and refuses an Ad Hoc
         // profile. A profile that holds the certificate is its team's.
         try zigcodesign.signing.ProvisioningProfiles.check(allocator, data, certificate_der, null, zigcodesign.Clock.unixSeconds(io));
-    }
-
-    /// Returns why zigcodesign failed.
-    ///
-    /// - `err`: Its error.
-    /// - `buffer`: Holds the text; a longer reason is cut short.
-    /// - Returns: The reason, a slice of `buffer`.
-    fn describe(err: anyerror, buffer: []u8) []const u8 {
-        var writer = std.Io.Writer.fixed(buffer);
-        zigcodesign.AppError.describe(err, &writer) catch |cut| log.debug("the reason did not fit [{any}]", .{cut});
-        return writer.buffered();
     }
 };
 
@@ -343,9 +399,8 @@ const TestPlace = struct {
     /// - `entries`: (name, value) pairs, the names under the team.
     /// - Returns: The store's errors.
     fn setEntries(self: *Self, entries: []const [2][]const u8) !void {
-        const zigsecrets = zigcodesign.secrets.zigsecrets;
         const allocator = std.testing.allocator;
-        var store = try zigsecrets.store.SecretStore.openFile(allocator, std.testing.io, try zigsecrets.store.SecretsFile.init(allocator, std.testing.io, self.store));
+        var store = try zigcodesign.secrets.zigsecrets.store.SecretStore.openFile(allocator, std.testing.io, try zigcodesign.secrets.zigsecrets.store.SecretsFile.init(allocator, std.testing.io, self.store));
         defer store.deinit();
         try store.unlockWith("password");
         for (entries) |entry| try store.set(try self.arena.allocator().print("codesign/apple/{s}/{s}", .{ test_team, entry[0] }), entry[1]);
@@ -372,15 +427,14 @@ const TestPlace = struct {
     /// - `kind`: What Apple would issue it for.
     /// - Returns: The identity; IO and certificate errors.
     fn addIdentity(self: *Self, io: std.Io, name: []const u8, kind: zigcodesign.certificate.CertificateProfile) !TestIdentity {
-        const zigsecrets = zigcodesign.secrets.zigsecrets;
         const gpa = std.testing.allocator;
         const allocator = self.arena.allocator();
         var made = try zigcodesign.certificate.SelfSignedCertificate.create(gpa, io, .{ .algorithm = .ecdsa, .profile = kind, .team_id = test_team, .person_name = "Example", .country = "US", .validity_seconds = 365 * std.time.s_per_day });
         defer made.deinit();
         const key_der = try made.privateKeyPkcs8DerOwned();
-        defer zigsecrets.crypto.Secure.free(gpa, key_der);
-        const key_pem = try zigsecrets.signing.zigcrypto.PEM.encodeOwned(allocator, key_der, "PRIVATE KEY");
-        const certificate_pem = try zigsecrets.signing.zigcrypto.PEM.encodeOwned(allocator, made.certificate_der, "CERTIFICATE");
+        defer zigcodesign.secrets.zigsecrets.crypto.Secure.free(gpa, key_der);
+        const key_pem = try zigcodesign.secrets.zigsecrets.signing.zigcrypto.PEM.encodeOwned(allocator, key_der, "PRIVATE KEY");
+        const certificate_pem = try zigcodesign.secrets.zigsecrets.signing.zigcrypto.PEM.encodeOwned(allocator, made.certificate_der, "CERTIFICATE");
         return .{
             .certificate_der = try allocator.dupe(u8, made.certificate_der),
             .certificate_pem = certificate_pem,
@@ -398,10 +452,9 @@ const TestPlace = struct {
     /// - `development`: Whether a debugger may attach (Development), else Ad Hoc.
     /// - Returns: The profile; allocation errors.
     fn profileFor(self: *Self, identity: TestIdentity, expires: []const u8, development: bool) ![]const u8 {
-        const zigsecrets = zigcodesign.secrets.zigsecrets;
         const allocator = self.arena.allocator();
-        const says = zigsecrets.signing.TestProfile{ .team = test_team, .app_id = test_team ++ ".com.example.app", .expires = expires, .certificate = identity.certificate_der, .devices = true, .get_task_allow = development };
-        return zigsecrets.signing.TestSigning.profile(allocator, try zigsecrets.signing.TestSigning.plist(allocator, says), false);
+        const says = zigcodesign.secrets.zigsecrets.signing.TestProfile{ .team = test_team, .app_id = test_team ++ ".com.example.app", .expires = expires, .certificate = identity.certificate_der, .devices = true, .get_task_allow = development };
+        return zigcodesign.secrets.zigsecrets.signing.TestSigning.profile(allocator, try zigcodesign.secrets.zigsecrets.signing.TestSigning.plist(allocator, says), false);
     }
 
     /// Signs without a time stamp, so no test reaches the network.
@@ -438,7 +491,7 @@ const TestPlace = struct {
     /// - `reason`: Part of the reason.
     /// - Returns: `error.TestUnexpectedResult` when it signs, says something else or leaves a signature.
     fn expectRefused(self: *Self, signature: mod.IpaSignature, reason: []const u8) !void {
-        var buffer: [1024]u8 = undefined;
+        var buffer: [IpaSign.max_reason_bytes]u8 = undefined;
         const text = if (self.sign(signature)) |_| "signed" else |err| IpaSign.describe(err, &buffer);
         if (std.mem.find(u8, text, reason) == null) {
             std.debug.print("expected \"{s}\" in \"{s}\"\n", .{ reason, text });
@@ -459,7 +512,6 @@ test "signing from a store embeds the app's profile and signs with its identity"
 }
 
 test "signing from a store refuses without a token kept, with a stray or another store's, unapproved, and what the store lacks" {
-    const zigsecrets = zigcodesign.secrets.zigsecrets;
     var place = try TestPlace.init(std.testing.io);
     defer place.deinit();
     const from_store: mod.IpaSignature = .{ .app = "", .store = place.store, .development = true, .entitlements = place.entitlements };
@@ -474,26 +526,25 @@ test "signing from a store refuses without a token kept, with a stray or another
     changed = from_store;
     changed.upload = true;
     try place.expectRefused(changed, "asc-");
-    try std.testing.expect(!zigsecrets.access.TestTouchId.last_allowed_recent);
-    zigsecrets.access.TestTouchId.approves = false;
+    try std.testing.expect(!zigcodesign.secrets.zigsecrets.access.TestTouchId.last_allowed_recent);
+    zigcodesign.secrets.zigsecrets.access.TestTouchId.approves = false;
     try place.expectRefused(from_store, "was not approved");
-    zigsecrets.access.TestTouchId.reset();
+    zigcodesign.secrets.zigsecrets.access.TestTouchId.reset();
 
     try place.keep(&place.stray_token);
     try place.expectRefused(from_store, "covers no single");
     // Refused with no one asked: nothing kept, or not this store's.
-    zigsecrets.access.TestTouchId.reset();
-    var stranger = zigsecrets.access.AccessToken.generate(std.testing.io);
+    zigcodesign.secrets.zigsecrets.access.TestTouchId.reset();
+    var stranger = zigcodesign.secrets.zigsecrets.access.AccessToken.generate(std.testing.io);
     defer stranger.deinit();
     try place.keep(&stranger);
     try place.expectRefused(from_store, "not one of");
-    try zigsecrets.signing.SigningToken.remove(test_app);
+    try zigcodesign.secrets.zigsecrets.signing.SigningToken.remove(test_app);
     try place.expectRefused(from_store, "keeps no token");
-    try std.testing.expectEqual(0, zigsecrets.access.TestTouchId.asked);
+    try std.testing.expectEqual(0, zigcodesign.secrets.zigsecrets.access.TestTouchId.asked);
 }
 
 test "signing for an upload hands over the team's App Store Connect key, asking whatever was unlocked" {
-    const zigsecrets = zigcodesign.secrets.zigsecrets;
     const io = std.testing.io;
     var place = try TestPlace.init(io);
     defer place.deinit();
@@ -504,8 +555,8 @@ test "signing for an upload hands over the team's App Store Connect key, asking 
         .{ "asc-key", try std.Io.Dir.cwd().readFileAlloc(io, place.key, place.arena.allocator(), std.Io.Limit.limited(4096)) },
     });
     try place.sign(.{ .app = "", .store = place.store, .development = true, .upload = true, .entitlements = place.entitlements });
-    try std.testing.expectEqual(1, zigsecrets.access.TestTouchId.asked);
-    try std.testing.expect(!zigsecrets.access.TestTouchId.last_allowed_recent);
+    try std.testing.expectEqual(1, zigcodesign.secrets.zigsecrets.access.TestTouchId.asked);
+    try std.testing.expect(!zigcodesign.secrets.zigsecrets.access.TestTouchId.last_allowed_recent);
     try std.testing.expect(try place.signedHolds("Apple Development: Example"));
 }
 
@@ -520,10 +571,42 @@ test "signing from a store names its key when zigcodesign cannot sign with it" {
     try place.expectRefused(.{ .app = "", .store = place.store, .development = true, .entitlements = place.entitlements }, "the store's key is not one that can sign");
 }
 
+test "signing with an identity's files takes a DER certificate, and one PEM holding both, however each is spelled" {
+    const io = std.testing.io;
+    var place = try TestPlace.init(io);
+    defer place.deinit();
+    const allocator = place.arena.allocator();
+    const other = try place.addIdentity(io, "other", .appleDistribution);
+    try place.sign(.{ .app = "", .certificate = try place.addFile(io, "other.cer", other.certificate_der), .key = other.key });
+    try std.testing.expect(try place.signedHolds("Apple Distribution: Example"));
+    const both = try place.addFile(io, "both.pem", try std.mem.concat(allocator, u8, &.{ other.key_pem, "\n", other.certificate_pem }));
+    const respelled = try std.Io.Dir.path.join(allocator, &.{ std.Io.Dir.path.dirname(place.app).?, "App.app", "..", "both.pem" });
+    for ([_][]const u8{ both, respelled, other.key }) |key| {
+        // Signed ad hoc between, so each finds the certificate its own signature put there.
+        try place.sign(.{ .app = "", .entitlements = place.entitlements });
+        try std.testing.expect(!try place.signedHolds("Apple Distribution: Example"));
+        try place.sign(.{ .app = "", .certificate = both, .key = key });
+        try std.testing.expect(try place.signedHolds("Apple Distribution: Example"));
+    }
+}
+
+test "signing names entitlements that do not read, before anyone is asked" {
+    const io = std.testing.io;
+    var place = try TestPlace.init(io);
+    defer place.deinit();
+    zigcodesign.secrets.zigsecrets.access.TestTouchId.reset();
+    for ([_][2][]const u8{ .{ "<plist><dict><key>x</dict>", "bad.plist are not an XML plist" }, .{ "<plist version=\"1.0\"><array/></plist>", "bad.plist are not a dictionary" } }) |bad| {
+        const entitlements = try place.addFile(io, "bad.plist", bad[0]);
+        try place.expectRefused(.{ .app = "", .store = place.store, .development = true, .entitlements = entitlements }, bad[1]);
+    }
+    try place.expectRefused(.{ .app = "", .store = place.store, .development = true, .entitlements = "/nonexistent/gone.plist" }, "cannot read /nonexistent/gone.plist");
+    try std.testing.expectEqual(0, zigcodesign.secrets.zigsecrets.access.TestTouchId.asked);
+}
+
 test "signing with an identity's files, then ad hoc, reads no store" {
     var place = try TestPlace.init(std.testing.io);
     defer place.deinit();
-    try place.sign(.{ .app = "", .certificate = place.certificate, .certificate_is_pem = true, .key = place.key });
+    try place.sign(.{ .app = "", .certificate = place.certificate, .key = place.key });
     try std.testing.expect(try place.signedHolds("Apple Development: Example"));
     try place.sign(.{ .app = "", .entitlements = place.entitlements });
     try std.testing.expect(!try place.signedHolds("Apple Development: Example"));
@@ -534,7 +617,7 @@ test "signing with an identity's files refuses a key it cannot read, another ide
     const io = std.testing.io;
     var place = try TestPlace.init(io);
     defer place.deinit();
-    const from_files: mod.IpaSignature = .{ .app = "", .certificate = place.certificate, .certificate_is_pem = true, .key = place.key };
+    const from_files: mod.IpaSignature = .{ .app = "", .certificate = place.certificate, .key = place.key };
     var changed = from_files;
     // zigcodesign ignores a block it does not know by its label.
     for ([_][]const u8{ "ENCRYPTED PRIVATE KEY", "EC PRIVATE KEY" }) |label| {
@@ -561,7 +644,7 @@ test "signing with an identity's files refuses a certificate out of date" {
     const now = zigcodesign.Clock.unixSeconds(io);
     try IpaSign.expectIdentity(allocator, &loaded, &certificates, place.key, now);
     // SAFETY: describe writes it before it is read.
-    var buffer: [1024]u8 = undefined;
+    var buffer: [IpaSign.max_reason_bytes]u8 = undefined;
     const year = 365 * std.time.s_per_day;
     try std.testing.expectError(error.CliGeneralError, IpaSign.expectIdentity(allocator, &loaded, &certificates, place.key, now + 2 * year));
     try std.testing.expect(std.mem.find(u8, IpaSign.describe(error.CliGeneralError, &buffer), "the certificate expired on 2") != null);
@@ -575,7 +658,7 @@ test "signing with an identity's files refuses a profile that expired or lacks t
     defer place.deinit();
     const identity = try place.addIdentity(io, "distribution", .appleDistribution);
     const stranger = try place.addIdentity(io, "stranger", .appleDistribution);
-    var signature: mod.IpaSignature = .{ .app = "", .certificate = identity.certificate, .certificate_is_pem = true, .key = identity.key };
+    var signature: mod.IpaSignature = .{ .app = "", .certificate = identity.certificate, .key = identity.key };
     signature.profile = try place.addFile(io, "expired.mobileprovision", try place.profileFor(identity, "2020-01-01T00:00:00Z", false));
     try place.expectRefused(signature, "has expired");
     signature.profile = try place.addFile(io, "stranger.mobileprovision", try place.profileFor(stranger, "2099-01-01T00:00:00Z", false));

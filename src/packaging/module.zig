@@ -1,4 +1,4 @@
-//! Barrel for `src/packaging/`: installable packages of what the build makes (`.deb`, `.rpm`, `.dmg`, and a signed `.ipa`), and signed Windows programs.
+//! Barrel for `src/packaging/`: installable packages of what the build makes (`.deb`, `.rpm`, `.dmg`, and a signed `.ipa`), and signed Windows and macOS programs.
 
 const std = @import("std");
 
@@ -52,6 +52,12 @@ pub const IpaSignature = @import("ipa_signature.zig").IpaSignature;
 pub const Authenticode = @import("authenticode.zig").Authenticode;
 /// What `Authenticode.add` signs, and the account it signs with.
 pub const AuthenticodeOptions = @import("authenticode.zig").AuthenticodeOptions;
+/// Signs macOS programs with a Developer ID Application certificate.
+pub const DeveloperId = @import("developer_id.zig").DeveloperId;
+/// What `DeveloperId.add` signs, and the identity it signs with.
+pub const DeveloperIdOptions = @import("developer_id.zig").DeveloperIdOptions;
+/// One macOS program `DeveloperId.add` signs.
+pub const DeveloperIdProgram = @import("developer_id.zig").DeveloperIdProgram;
 /// Finds zigcodesign's source beside the package, and makes the module the signing tool links.
 pub const SigningCheckouts = @import("signing_checkouts.zig").SigningCheckouts;
 

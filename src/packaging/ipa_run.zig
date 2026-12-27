@@ -92,8 +92,6 @@ pub const IpaRun = struct {
     pub const compiler = "com.apple.compilers.llvm.clang.1_0";
     /// The most `--plist-extra` may hold.
     pub const max_plist_extra_bytes = 1 << 20;
-    /// The most of a certificate read to tell PEM from DER.
-    pub const max_certificate_bytes = 1 << 20;
     /// The usage line.
     const usage = "usage: zigbuildx ipa <out> --name= --identifier= --version= --build= --platform= --min= --exe= [--file=<name>=<path>]... [--plist-extra=] [--assets= [--app-icon=]] [--sign [--certificate= --key=] [--profile=] [--entitlements=] [--store= [--development]]] [--ipa [--upload]]";
 
@@ -380,7 +378,6 @@ pub const IpaRun = struct {
             .app = app,
             .identifier = request.identifier,
             .certificate = request.certificate,
-            .certificate_is_pem = request.certificate.len != 0 and try Self.isPem(allocator, io, request.certificate),
             .key = request.key,
             .profile = request.profile,
             .entitlements = entitlements,
@@ -473,17 +470,6 @@ pub const IpaRun = struct {
             try escaped.append(allocator, c);
         }
         return escaped.toOwnedSlice(allocator);
-    }
-
-    /// Reports whether a certificate file is PEM rather than DER.
-    ///
-    /// - `allocator`: Allocator for the file.
-    /// - `io`: IO for the file.
-    /// - `path`: The certificate.
-    /// - Returns: `true` for PEM; IO errors.
-    fn isPem(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !bool {
-        const head = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, std.Io.Limit.limited(Self.max_certificate_bytes));
-        return std.mem.find(u8, head, "-----BEGIN") != null;
     }
 
     /// Logs why the `.ipa` cannot be built.

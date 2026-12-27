@@ -66,6 +66,12 @@ pub const IpaOutput = mod.packaging.IpaOutput;
 pub const Authenticode = mod.packaging.Authenticode;
 /// What `Authenticode.add` signs, and the account it signs with; named, for a value built outside the literal.
 pub const AuthenticodeOptions = mod.packaging.AuthenticodeOptions;
+/// Signs macOS programs with a Developer ID Application certificate; see `src/packaging/developer_id.zig`.
+pub const DeveloperId = mod.packaging.DeveloperId;
+/// What `DeveloperId.add` signs, and the identity it signs with; named, for a value built outside the literal.
+pub const DeveloperIdOptions = mod.packaging.DeveloperIdOptions;
+/// One macOS program `DeveloperId.add` signs: the executable, its identifier and its entitlements.
+pub const DeveloperIdProgram = mod.packaging.DeveloperIdProgram;
 /// Extends Zig's generated documentation; see `src/docs/docs.zig`.
 pub const Docs = mod.docs.Docs;
 
@@ -77,7 +83,7 @@ pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const test_filter = b.option([]const u8, "test-filter", "Run unit tests that match filter");
-    // An option, not an environment variable: Zig 0.17 reuses a cached configure, whose Run steps keep the environment they were configured with.
+    // An option, not an environment variable: Zig 0.17 reuses a cached configure, whose Run steps keep the environment, `PATH` included, they were configured with.
     const vendor_check = b.option(bool, "vendor-check", "Also run the slow end-to-end test of zig build vendor (make vendor)") orelse false;
     const checkouts = b.option([]const u8, mod.deps.ToolArtifact.checkouts_option, "The folder holding the zigcodesign, zigcrypto, zigsecrets and zigstorage checkouts: also declare the signing tool, and test it");
 
@@ -106,7 +112,7 @@ pub fn build(b: *std.Build) !void {
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_tests.step);
 
-    // Only for a build that signs (`Ipa`, `Authenticode`), so no other needs the checkouts or compiles them.
+    // Only for a build that signs (`Ipa`, `Authenticode`, `DeveloperId`), so no other needs the checkouts or compiles them.
     const folder = checkouts orelse return;
     b.installArtifact(b.addExecutable(.{ .name = mod.deps.ToolArtifact.signing_name, .root_module = try mod.packaging.SigningCheckouts.addToolModule(b, folder, .safe) }));
     const signing_tests = b.addTest(.{

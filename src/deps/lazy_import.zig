@@ -68,7 +68,7 @@ pub const LazyImport = struct {
     /// - `b`: The build graph.
     /// - `asking_build_zig`: The `build.zig` asking.
     /// - `name`: The dependency's field name.
-    /// - Returns: null.
+    /// - Returns: Always null.
     inline fn missingImport(b: *std.Build, comptime asking_build_zig: type, comptime name: []const u8) ?type {
         // Inline, as `lazyImport` is: a `?type` result makes an ordinary call comptime, where logging cannot run.
         const asking_key = comptime Self.askingKey(@import("root").dependencies, asking_build_zig);

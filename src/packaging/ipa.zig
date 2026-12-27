@@ -16,7 +16,7 @@ pub const IpaSigning = struct {
     /// The identity's certificate, DER (as Apple issues it) or PEM; null with `key` for ad hoc.
     /// This and the other paths here are absolute or from the package root.
     certificate: ?[]const u8 = null,
-    /// The identity's private key, unencrypted PKCS#8 PEM; null with `certificate` for ad hoc.
+    /// The identity's private key, unencrypted PKCS#8 PEM; the same file when one PEM holds both; null with `certificate` for ad hoc.
     key: ?[]const u8 = null,
     /// The provisioning profile, embedded as `embedded.mobileprovision`, whose
     /// entitlements are signed in unless `entitlements` names others; null for none.

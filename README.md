@@ -19,8 +19,8 @@ It covers three jobs:
   NDK, GUI apps laid out as their platform runs them, and the directories a
   program keeps its files in.
 - **Delivery.** What a build hands on: unsigned `.deb`, `.rpm` and `.dmg`
-  packages, a signed iOS or tvOS app and its `.ipa`, signed Windows
-  programs, and generated docs that include private declarations, served
+  packages, a signed iOS or tvOS app and its `.ipa`, signed Windows and
+  macOS programs, and generated docs that include private declarations, served
   locally.
 
 | Extension | What it does |
@@ -35,19 +35,22 @@ It covers three jobs:
 | `Install` | Says where each of a project's products installs for one user on the target's OS (an application, a binary, a login program, a daemon), from `package.zon`, and hands the program the code that finishes the path where it runs; `UserInstall` installs one there for the user running the build |
 | `Ipa` | Builds an iOS or tvOS app as Xcode would lay it out, signs it with zigcodesign, packs its `.ipa`, and can upload it to TestFlight |
 | `Authenticode` | Signs Windows programs with Azure Artifact Signing, from a Mac, once you approve by Touch ID |
+| `DeveloperId` | Signs macOS programs (plain executables) with a Developer ID Application certificate |
 | `Android` | Builds Android native libraries against the NDK |
 | `Docs` | Includes private declarations in Zig's generated documentation, and serves the site locally |
 
 ### What it is not
 
 - **Not a signer.** zigbuildx makes what a build produces, unsigned: an
-  `.app` or a desktop entry, and `.deb`, `.rpm` or `.dmg` packages. The two
+  `.app` or a desktop entry, and `.deb`, `.rpm` or `.dmg` packages. The three
   exceptions are `Ipa`, since an iOS or tvOS app runs nowhere unsigned, and
-  `Authenticode`, since Windows warns about a program that is not signed.
-  Both sign with [zigcodesign](https://github.com/mlavergn/zigcodesign),
+  `Authenticode` and `DeveloperId`, since Windows and macOS warn about a
+  program whose maker they cannot tell.
+  They sign with [zigcodesign](https://github.com/mlavergn/zigcodesign),
   linked in: `Ipa` with an identity and a profile from files or a secrets
   store the build names, `Authenticode` with an Azure account from such a
-  store. zigbuildx holds no keys or store of its own.
+  store, `DeveloperId` with an identity from files or such a store. zigbuildx
+  holds no keys or store of its own.
 - **Not a publisher.** `Ipa` can send the app it signed to TestFlight.
   Notarization, other uploads, release publishing, and formats that need a signer to build
   (`.pkg`, `.apk`) belong to a separate packager, which takes zigbuildx's
@@ -71,12 +74,15 @@ It covers three jobs:
     macOS host for a `.dmg`.
   - `Ipa`: a Mac with Xcode and the iOS or tvOS SDK. To sign,
     the zigcodesign, zigcrypto, zigsecrets and zigstorage checkouts beside
-    your package (`../zigcodesign`); a build that does not sign needs none.
+    your package (`../zigcodesign`), zigcodesign and zigsecrets from
+    2026-12-27 or later; a build that does not sign needs none.
     Building the executable itself needs a Zig 0.17.1 patched for those
     platforms (`0.17.1+1`), as stock 0.17.1 does not compile them.
   - `Authenticode`: a Mac, the same four checkouts, an [Azure Artifact
     Signing](https://learn.microsoft.com/azure/artifact-signing/) account, and
     network access while it signs.
+  - `DeveloperId`: a Mac, the same four checkouts, a Developer ID Application
+    certificate, and network access while it signs, for Apple's time stamp.
 
 ## Setup
 
@@ -213,20 +219,23 @@ if (xcf) |dir| b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir
 prefix (`LSMinimumSystemVersion` is the `-Dmacos-min` floor, else 13.0;
 `CFBundleDocumentTypes` offers it in Open With for any file or folder, never
 as the default), on
-Linux `bin/Hello` with `share/applications/Hello.desktop` and the icon,
+Linux `bin/hello` with `share/applications/hello.desktop` and the icon,
 elsewhere the executable alone.
 
-- `.linux_name` names the Linux files as Linux names them (`hello` gives
-  `bin/hello` and `hello.desktop`), while the desktop entry's `Name` stays
-  `.name`.
+- The Linux files are named as Linux names them: `.name` in lowercase with
+  hyphens for spaces (`Hello World` gives `bin/hello-world` and
+  `hello-world.desktop`), while the desktop entry's `Name` stays `.name`.
+  `.linux_name` names them otherwise; an app whose name comes out as its
+  command-line program's must set it, or both are one file in `bin`.
 - `.opens` says what a Linux launcher may hand the app (`.file` writes
-  `Exec=Hello %f`), and `.mime_types` the types a file manager offers it
+  `Exec=hello %f`), and `.mime_types` the types a file manager offers it
   for (`"text/plain;inode/directory;"`), which needs `.opens`.
 - `.plist_extra` adds raw `<key>…</key>` lines at the end of `Info.plist`'s
   dictionary; it must not repeat `CFBundleDocumentTypes`, which every
   bundle already has.
-- A bad name, identifier or version fails the build when the app is
-  built, and installs nothing.
+- A bad name, version or identifier (it must be reverse DNS, two parts or
+  more: `com.example.hello`) fails the build when the app is built, and
+  installs nothing.
 
 ```zig
 const app: zigbuildx.AppBundle = .{ .name = "Hello", .identifier = "com.example.hello", .version = zon.version, .exe = exe, .icns = b.path("assets/Hello.icns"), .png = b.path("assets/Hello.png") };
@@ -283,7 +292,7 @@ than return, so `zig build package` still reports it:
 
 ```zig
 const info = zigbuildx.Package.readInfo(b) orelse zigbuildx.PackageInfo{ .version = zon.version, .product_name = "Hello", .product_bundle_identifier = "com.example.hello" };
-const app: zigbuildx.AppBundle = .{ .name = info.product_name, .identifier = info.product_bundle_identifier, .linux_name = info.name, .version = info.version, .exe = exe };
+const app: zigbuildx.AppBundle = .{ .name = info.product_name, .identifier = info.product_bundle_identifier, .version = info.version, .exe = exe };
 ```
 
 A pre-release version sorts before its release (`1.2.0-rc.1` is written
@@ -481,8 +490,8 @@ const out = zigbuildx.Ipa.add(b, .{
 // out.app is the signed .app (devicectl installs it); out.ipa is the .ipa, null unless signed for a device.
 ```
 
-- **Signing:** with `.certificate` and `.key` the app is signed for a
-  device. Without them (`.signing = .{}`) it is signed ad hoc, as a
+- **Signing:** with `.certificate` and `.key` (or one PEM holding both, named
+  for each) the app is signed for a device. Without them (`.signing = .{}`) it is signed ad hoc, as a
   Simulator runs it, with `.entitlements` naming any entitlements (an app
   group). Without `.signing` it is left unsigned. An identity that cannot
   sign fails the build, never signing ad hoc instead: a key that cannot be
@@ -577,6 +586,59 @@ b.getInstallStep().dependOn(&b.addInstallBinFile(signed[0], "tool.exe").step);
   have; any host but a Mac.
 - SmartScreen may still warn about a new program at first: Microsoft says its
   reputation builds up with downloads.
+
+### Signed macOS programs (Developer ID)
+
+`DeveloperId.add` signs plain macOS executables, such as a command line tool,
+with a Developer ID Application certificate, so another Mac can tell who made
+them.
+
+```zig
+const signed = zigbuildx.DeveloperId.add(b, .{
+    .programs = &.{.{ .exe = cli, .identifier = "com.example.tool" }}, // -Dtarget=aarch64-macos
+    .store = "/path/to/team.zsec",
+    .team = "ABCDE12345", // its token turned on in ZigSecrets
+});
+// One signed copy per program, in the same order: install these, not the programs.
+b.getInstallStep().dependOn(&b.addInstallBinFile(signed[0], "tool").step);
+```
+
+- **From a secrets store:** the store holds the team's *Apple Developer ID
+  Application* keypath (ZigSecrets, **New Signing Keypath…**), and a token over
+  `codesign/apple/<team ID>` has **Use with Touch ID** turned on for *Mac
+  programs of team …*. You approve once for all the programs in one `add`. It
+  always asks: unlike an app's, a recent Touch ID unlock never counts, since
+  every Mac trusts what the team signs. macOS also asks once whether the signing
+  tool may read the token (**Always Allow**), and again when the tool changes.
+- **From files:** `.certificate` (DER or PEM) and `.key` (unencrypted PKCS#8
+  PEM), or one PEM holding both, named for each. This asks no one, so it suits
+  a build server.
+- **Paths:** the store's and the identity's are absolute or from the package
+  root, whichever directory `zig build` runs in. The identity's files are never
+  copied into the build cache; keep them out of the source tree.
+- **Every signature** has the hardened runtime and Apple's time stamp, which is
+  what notarization asks of a program. A program that loads other people's
+  libraries or makes code as it runs needs `.entitlements` for that.
+- **The `.identifier`** is how macOS knows the program from one version to the
+  next: keep it.
+- **Unchanged programs are not signed again,** and ask for nothing. Another
+  certificate file, or an edited entitlements file, signs them all again. An
+  identity replaced *in a store* is not noticed, since looking would need your
+  approval: delete your package's `.zig-cache` after replacing one, above all
+  one that was revoked.
+- **Apple's time-stamp server** is asked again a few times when it cannot be
+  reached, and the build fails when it takes over a minute for one signature.
+- **Not notarized.** A Mac still refuses to open a program *downloaded* by a
+  browser until it is, which a separate packager does. One copied by a tool
+  that sets no quarantine flag runs.
+- **Refused:** a program not built for macOS; an identifier that is not reverse
+  DNS (two parts or more, `com.example.tool`); two programs of one name in one
+  `add`; entitlements that are not a plist, before you are asked to approve; a
+  store and files together, or half of either; a certificate of another kind, out
+  of date or not the key's;
+  any host but a Mac. Nothing is ever signed ad hoc instead.
+- For an `.app`, sign the finished bundle with a packager: this signs
+  executables alone.
 
 ### Swift, Android and docs
 

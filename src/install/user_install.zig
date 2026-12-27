@@ -73,7 +73,7 @@ pub const UserInstall = struct {
         switch (os) {
             .macos => run.addDirectoryArg2(zigbuildx.platform.App.addBundle(b, app).?, .{ .prefix = b.fmt("--tree={s}.app=", .{app.name}) }),
             .linux => {
-                run.addFileArg2(exe.getEmittedBin(), .{ .prefix = b.fmt("--file={s}=", .{app.linuxName()}) });
+                run.addFileArg2(exe.getEmittedBin(), .{ .prefix = b.fmt("--file={s}=", .{app.linuxName(b.allocator) catch @panic("OOM")}) });
                 const desktop = app.linuxDesktopPath(b.allocator) catch @panic("OOM");
                 run.addFileArg2(zigbuildx.platform.App.addDesktopEntry(b, app), .{ .prefix = b.fmt("--file={s}{s}=", .{ linux_prefix, desktop }) });
                 if (app.png) |png| run.addFileArg2(png, .{ .prefix = b.fmt("--file={s}{s}=", .{ linux_prefix, app.linuxIconPath(b.allocator) catch @panic("OOM") }) });

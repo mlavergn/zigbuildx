@@ -6,11 +6,9 @@ pub const IpaSignature = struct {
     app: []const u8,
     /// Its bundle identifier, which names the token a store is read with.
     identifier: []const u8 = "",
-    /// The identity's certificate; empty for ad hoc, or with `store`.
+    /// The identity's certificate, DER or PEM; empty for ad hoc, or with `store`.
     certificate: []const u8 = "",
-    /// Whether `certificate` is PEM rather than DER.
-    certificate_is_pem: bool = false,
-    /// The identity's key, PKCS#8 PEM; empty with `certificate`.
+    /// The identity's key, PKCS#8 PEM, which may be `certificate`'s own file; empty with `certificate`.
     key: []const u8 = "",
     /// The provisioning profile, already in the bundle, to check against the identity; empty for none, or with `store`.
     profile: []const u8 = "",

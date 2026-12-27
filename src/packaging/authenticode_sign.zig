@@ -39,6 +39,8 @@ pub const AuthenticodeSign = struct {
     pub const stall_seconds: u32 = 60;
     /// The largest program read.
     pub const max_program_bytes: usize = 1 << 30;
+    /// The longest reason logged for a failure; a longer one is cut short.
+    const max_reason_bytes = 2048;
     /// The command line.
     const usage = "usage: zigbuildx-signing authenticode --store=<file.zsec> --account=<signing account> [--program=<name>] (--in=<program> --out=<signed copy>)...";
 
@@ -53,7 +55,7 @@ pub const AuthenticodeSign = struct {
             return err;
         };
         Self.run(process_init.gpa, process_init.io, &request) catch |err| {
-            var reason: [2048]u8 = undefined;
+            var reason: [Self.max_reason_bytes]u8 = undefined;
             var writer = std.Io.Writer.fixed(&reason);
             zigcodesign.AppError.describe(err, &writer) catch |cut| log.debug("the reason did not fit [{any}]", .{cut});
             log.err("cannot sign for Windows: {s}", .{writer.buffered()});
@@ -196,7 +198,7 @@ const TestPrograms = struct {
         try request.files.append(self.arena.allocator(), .{ .in = in, .out = self.signed });
         const result = AuthenticodeSign.run(std.testing.allocator, std.testing.io, &request);
         try std.testing.expect(std.meta.isError(result));
-        var buffer: [2048]u8 = undefined;
+        var buffer: [AuthenticodeSign.max_reason_bytes]u8 = undefined;
         var writer = std.Io.Writer.fixed(&buffer);
         if (result) |_| unreachable else |err| try zigcodesign.AppError.describe(err, &writer);
         if (std.mem.find(u8, writer.buffered(), text) == null) {
@@ -262,13 +264,12 @@ test "authenticode signing writes a program Azure signed, and leaves nothing whe
 
 test "authenticode signing refuses before asking, unapproved, and with no token kept" {
     const io = std.testing.io;
-    const zigsecrets = zigcodesign.secrets.zigsecrets;
-    zigsecrets.access.TestTouchId.reset();
-    defer zigsecrets.access.TestTouchId.reset();
+    zigcodesign.secrets.zigsecrets.access.TestTouchId.reset();
+    defer zigcodesign.secrets.zigsecrets.access.TestTouchId.reset();
     var place = try TestPrograms.init();
     defer place.deinit();
     const allocator = place.arena.allocator();
-    var store = try zigsecrets.store.SecretStore.createWith(std.testing.allocator, io, place.root, "team", "password");
+    var store = try zigcodesign.secrets.zigsecrets.store.SecretStore.createWith(std.testing.allocator, io, place.root, "team", "password");
     defer store.deinit();
     const base = "codesign/microsoft/example-signing/authenticode/";
     // Nothing answers there: were the approval not needed, the message would be another.
@@ -283,15 +284,15 @@ test "authenticode signing refuses before asking, unapproved, and with no token 
     const path = try std.Io.Dir.path.join(allocator, &.{ place.root, "team.zsec" });
 
     try place.expectRefusal(path, place.tool, "keeps no token that signs Windows programs as example-signing");
-    try zigsecrets.signing.SigningToken.save("microsoft/example-signing", "team.zsec", &token);
-    defer zigsecrets.signing.SigningToken.remove("microsoft/example-signing") catch unreachable;
+    try zigcodesign.secrets.zigsecrets.signing.SigningToken.save("microsoft/example-signing", "team.zsec", &token);
+    defer zigcodesign.secrets.zigsecrets.signing.SigningToken.remove("microsoft/example-signing") catch unreachable;
     try place.tmp.dir.writeFile(io, .{ .sub_path = "notes.txt", .data = "not a program" });
     try place.expectRefusal(path, try std.Io.Dir.path.join(allocator, &.{ place.root, "notes.txt" }), "notes.txt is not a Windows program");
     try place.expectRefusal(path, "/nonexistent/gone.exe", "cannot read /nonexistent/gone.exe");
-    try std.testing.expectEqual(0, zigsecrets.access.TestTouchId.asked);
-    zigsecrets.access.TestTouchId.approves = false;
+    try std.testing.expectEqual(0, zigcodesign.secrets.zigsecrets.access.TestTouchId.asked);
+    zigcodesign.secrets.zigsecrets.access.TestTouchId.approves = false;
     try place.expectRefusal(path, place.tool, "was not approved");
-    try std.testing.expectEqual(1, zigsecrets.access.TestTouchId.asked);
+    try std.testing.expectEqual(1, zigcodesign.secrets.zigsecrets.access.TestTouchId.asked);
     // Asked whatever was unlocked.
-    try std.testing.expect(!zigsecrets.access.TestTouchId.last_allowed_recent);
+    try std.testing.expect(!zigcodesign.secrets.zigsecrets.access.TestTouchId.last_allowed_recent);
 }

@@ -16,7 +16,7 @@ pub const ToolArtifact = struct {
 
     /// The executable's name, and the artifact name `build.zig` installs it under.
     pub const name = "zigbuildx";
-    /// The signing tool's name and artifact name: the `ipa` and `authenticode` commands with zigcodesign linked in.
+    /// The signing tool's name and artifact name: the `ipa`, `authenticode` and `developer-id` commands with zigcodesign linked in.
     pub const signing_name = "zigbuildx-signing";
     /// The signing tool's command that signs a copy of itself with the hardened runtime.
     pub const harden_command = "harden";
@@ -33,17 +33,15 @@ pub const ToolArtifact = struct {
 
     /// Runs the signing tool of the zigbuildx package this code belongs to, with zigcodesign linked in.
     ///
-    /// On a Mac what runs is a copy the tool signed itself, with the hardened
-    /// runtime: the keychain hands it an app's token, and without that runtime
-    /// any program could load code into it (`DYLD_INSERT_LIBRARIES`) and be
-    /// taken for it. The copy is the same file in every project, as the tool is.
-    ///
     /// - `b`: The build graph of a package that depends on zigbuildx.
     /// - `checkouts`: The folder zigcodesign and what it imports are checked out in, absolute.
     /// - Returns: The step, with no arguments yet; panics as `add` does.
     pub fn addSigning(b: *std.Build, checkouts: []const u8) *std.Build.Step.Run {
         const tool = Self.artifact(b, Self.signing_name, .{ .@"signing-checkouts" = checkouts });
         if (b.graph.host.result.os.tag != .macos) return b.addRunArtifact(tool);
+        // On a Mac what runs is a copy the tool signed itself, with the hardened runtime: the keychain hands it a token, and
+        // without that runtime any program could load code into it (`DYLD_INSERT_LIBRARIES`) and be taken for it. The copy is
+        // the same file in every project, as the tool is.
         const harden = b.addRunArtifact(tool);
         harden.setName("harden " ++ Self.signing_name);
         harden.addArg(Self.harden_command);
