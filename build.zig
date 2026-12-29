@@ -1,6 +1,6 @@
 const std = @import("std");
-const mod = @import("src/module.zig");
 const builtin = @import("builtin");
+const mod = @import("src/module.zig");
 
 // zigbuildx targets one Zig release: std.Build moves between releases, and
 // several extensions work around defects in this one. A clear error here beats
@@ -72,6 +72,10 @@ pub const DeveloperId = mod.packaging.DeveloperId;
 pub const DeveloperIdOptions = mod.packaging.DeveloperIdOptions;
 /// One macOS program `DeveloperId.add` signs: the executable, its identifier and its entitlements.
 pub const DeveloperIdProgram = mod.packaging.DeveloperIdProgram;
+/// Builds a signed macOS installer package (`.pkg`) of command line programs; see `src/packaging/pkg.zig`.
+pub const Pkg = mod.packaging.Pkg;
+/// What `Pkg.add` packages, and the identities it signs with; named, for a value built outside the literal.
+pub const PkgOptions = mod.packaging.PkgOptions;
 /// Extends Zig's generated documentation; see `src/docs/docs.zig`.
 pub const Docs = mod.docs.Docs;
 
@@ -112,7 +116,7 @@ pub fn build(b: *std.Build) !void {
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_tests.step);
 
-    // Only for a build that signs (`Ipa`, `Authenticode`, `DeveloperId`), so no other needs the checkouts or compiles them.
+    // Only for a build that signs (`Ipa`, `Authenticode`, `DeveloperId`, `Pkg`), so no other needs the checkouts or compiles them.
     const folder = checkouts orelse return;
     b.installArtifact(b.addExecutable(.{ .name = mod.deps.ToolArtifact.signing_name, .root_module = try mod.packaging.SigningCheckouts.addToolModule(b, folder, .safe) }));
     const signing_tests = b.addTest(.{

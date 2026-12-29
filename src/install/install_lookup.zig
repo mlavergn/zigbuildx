@@ -1,6 +1,6 @@
 const std = @import("std");
-const mod = @import("module.zig");
 const zigbuildx = @import("../module.zig");
+const mod = @import("module.zig");
 
 /// A product's entry in `package.zon` and its install directory for the
 /// target's OS, or why there is none: what `Install.resolve` and

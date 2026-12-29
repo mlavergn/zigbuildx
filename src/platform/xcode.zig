@@ -51,7 +51,7 @@ pub const Xcode = struct {
     ///
     /// - `b`: The build graph; must outlive the handle.
     /// - Returns: The handle.
-    pub fn init(b: *std.Build) !Self {
+    pub fn init(b: *std.Build) Self {
         var self = Self.initWith(b.allocator, b.graph.io);
         self.b = b;
         return self;
@@ -63,7 +63,7 @@ pub const Xcode = struct {
     /// - `target`: The target the modules are built for.
     /// - Returns: The handle; `error.FailedToResolveSDK` when a Mac has no SDK for the platform.
     pub fn initFor(b: *std.Build, target: std.Build.ResolvedTarget) !Self {
-        var self = try Self.init(b);
+        var self = Self.init(b);
         self.apple = target.result.os.tag.isDarwin();
         if (Self.resolvesFor(target.result.os.tag, b.graph.host.result.os.tag)) try self.resolveFor(target.result);
         return self;

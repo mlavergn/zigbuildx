@@ -1,15 +1,6 @@
 const std = @import("std");
-const mod = @import("module.zig");
 const zigbuildx = @import("../module.zig");
-
-/// What `Install.resolve` looks up.
-pub const InstallOptions = struct {
-    const Self = @This();
-    /// The product's name in `package.zon`'s `.products`.
-    name: []const u8,
-    /// The target the product is built for; its OS picks the directory.
-    target: std.Build.ResolvedTarget,
-};
+const mod = @import("module.zig");
 
 /// Where a product installs for one user: its install type from
 /// `package.zon`'s `.products`, its directory from zigbuildx's `InstallLayout`.
@@ -44,7 +35,7 @@ pub const Install = struct {
     /// - `b`: The build graph.
     /// - `options`: The product and its target.
     /// - Returns: The product, its directory and the module, or the problem.
-    pub fn resolve(b: *std.Build, options: InstallOptions) Self {
+    pub fn resolve(b: *std.Build, options: mod.InstallOptions) Self {
         const files = b.addWriteFiles();
         const module = b.createModule(.{ .root_source_file = files.add(path_file_name, path_source) });
         const found = mod.InstallLookup.find(b, options);

@@ -1,7 +1,7 @@
 const std = @import("std");
 const log = std.log.scoped(.zigbuildx_deps);
-const mod = @import("module.zig");
 const zigbuildx = @import("../module.zig");
+const mod = @import("module.zig");
 
 /// Walks a package's `build.zig.zon` dependencies and fetches the ones missing from disk.
 ///
@@ -74,10 +74,7 @@ pub const Deps = struct {
         // A distribution build uses staged packages: Zig never fetches a sibling, and nothing at `../` is read.
         // On the re-run no sibling is left, and what follows handles `.path`s inside the consumer.
         if (mode == .dist) Self.stageSiblings(b, root);
-        var run = mod.Sync.init(b.allocator, b.graph.io, root) catch |err| {
-            log.err("cannot clone dependencies [{any}]", .{err});
-            std.process.exit(1);
-        };
+        var run = mod.Sync.init(b.allocator, b.graph.io, root);
         run.mode = mode;
         // With everything present this queues the siblings, for the update, fills in
         // an empty checkout, and unpacks any archive whose URL changed.
@@ -129,10 +126,7 @@ pub const Deps = struct {
             log.err("cannot resolve the build root [{any}]", .{err});
             std.process.exit(1);
         };
-        var run = mod.Sync.init(b.allocator, io, root) catch |err| {
-            log.err("cannot sync dependencies [{any}]", .{err});
-            std.process.exit(1);
-        };
+        var run = mod.Sync.init(b.allocator, io, root);
         run.mode = Self.modeOf(b);
         run.run() catch |err| {
             run.logFailure(err, "sync");
@@ -261,7 +255,7 @@ pub const Deps = struct {
         }
         const allocator = process_init.arena.allocator();
         const root = try std.Io.Dir.cwd().realPathFileAlloc(io, args[1], allocator);
-        var run = try mod.Sync.init(allocator, io, root);
+        var run = mod.Sync.init(allocator, io, root);
         // In the steady state this reads stamps and runs no `git`.
         run.run() catch |err| {
             if (err == error.DepsFailed) log.err("{s}", .{run.problem});

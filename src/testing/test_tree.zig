@@ -1,6 +1,6 @@
 const std = @import("std");
-const mod = @import("module.zig");
 const zigbuildx = @import("../module.zig");
+const mod = @import("module.zig");
 
 /// A scratch tree for the tests of `Sync`, `Stage` and `Vendor`: a consumer, origin repositories, and shared checkouts.
 ///
@@ -119,7 +119,7 @@ pub const TestTree = struct {
     /// - `mode`: How siblings are treated.
     /// - Returns: The finished run; its errors.
     pub fn syncIn(self: *Self, mode: zigbuildx.deps.Mode) !zigbuildx.deps.Sync {
-        var run_ = try zigbuildx.deps.Sync.init(self.allocator(), self.io, try self.path("consumer"));
+        var run_ = zigbuildx.deps.Sync.init(self.allocator(), self.io, try self.path("consumer"));
         run_.mode = mode;
         try run_.run();
         return run_;
@@ -140,7 +140,7 @@ pub const TestTree = struct {
     /// - `self`: The fixture.
     /// - Returns: The message; `error.TestUnexpectedResult` when the sync succeeds.
     pub fn syncFails(self: *Self) ![]const u8 {
-        var run_ = try zigbuildx.deps.Sync.init(self.allocator(), self.io, try self.path("consumer"));
+        var run_ = zigbuildx.deps.Sync.init(self.allocator(), self.io, try self.path("consumer"));
         run_.run() catch |err| {
             try std.testing.expectEqual(error.DepsFailed, err);
             return run_.problem;

@@ -1,7 +1,7 @@
 const std = @import("std");
-const mod = @import("module.zig");
-const zigbuildx = @import("../module.zig");
 const builtin = @import("builtin");
+const zigbuildx = @import("../module.zig");
+const mod = @import("module.zig");
 
 /// What `Authenticode.add` signs, and the account it signs with.
 pub const AuthenticodeOptions = struct {

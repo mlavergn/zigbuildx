@@ -41,7 +41,7 @@ pub const Android = struct {
     ///
     /// - `b`: The build graph; must outlive the handle.
     /// - Returns: The handle.
-    pub fn init(b: *std.Build) !Self {
+    pub fn init(b: *std.Build) Self {
         var self = Self.initWith(b.allocator, b.graph.io);
         self.b = b;
         return self;

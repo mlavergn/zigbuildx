@@ -1,6 +1,6 @@
 const std = @import("std");
-const mod = @import("module.zig");
 const zigbuildx = @import("../module.zig");
+const mod = @import("module.zig");
 
 /// A file a package installs from the build, under `/usr`.
 pub const PackageFile = struct {

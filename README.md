@@ -20,8 +20,8 @@ It covers three jobs:
   program keeps its files in.
 - **Delivery.** What a build hands on: unsigned `.deb`, `.rpm` and `.dmg`
   packages, a signed iOS or tvOS app and its `.ipa`, signed Windows and
-  macOS programs, and generated docs that include private declarations, served
-  locally.
+  macOS programs, a signed macOS `.pkg`, and generated docs that include
+  private declarations, served locally.
 
 | Extension | What it does |
 |---|---|
@@ -36,25 +36,25 @@ It covers three jobs:
 | `Ipa` | Builds an iOS or tvOS app as Xcode would lay it out, signs it with zigcodesign, packs its `.ipa`, and can upload it to TestFlight |
 | `Authenticode` | Signs Windows programs with Azure Artifact Signing, from a Mac, once you approve by Touch ID |
 | `DeveloperId` | Signs macOS programs (plain executables) with a Developer ID Application certificate |
+| `Pkg` | Builds a signed macOS installer (`.pkg`) that installs command line programs under `/usr/local` and puts them on `PATH` |
 | `Android` | Builds Android native libraries against the NDK |
 | `Docs` | Includes private declarations in Zig's generated documentation, and serves the site locally |
 
 ### What it is not
 
 - **Not a signer.** zigbuildx makes what a build produces, unsigned: an
-  `.app` or a desktop entry, and `.deb`, `.rpm` or `.dmg` packages. The three
+  `.app` or a desktop entry, and `.deb`, `.rpm` or `.dmg` packages. The four
   exceptions are `Ipa`, since an iOS or tvOS app runs nowhere unsigned, and
-  `Authenticode` and `DeveloperId`, since Windows and macOS warn about a
-  program whose maker they cannot tell.
+  `Authenticode`, `DeveloperId` and `Pkg`, since Windows and macOS warn about a
+  program or an installer whose maker they cannot tell.
   They sign with [zigcodesign](https://github.com/mlavergn/zigcodesign),
   linked in: `Ipa` with an identity and a profile from files or a secrets
   store the build names, `Authenticode` with an Azure account from such a
-  store, `DeveloperId` with an identity from files or such a store. zigbuildx
-  holds no keys or store of its own.
+  store, `DeveloperId` and `Pkg` with identities from files or such a store.
+  zigbuildx holds no keys or store of its own.
 - **Not a publisher.** `Ipa` can send the app it signed to TestFlight.
-  Notarization, other uploads, release publishing, and formats that need a signer to build
-  (`.pkg`, `.apk`) belong to a separate packager, which takes zigbuildx's
-  output.
+  Notarization, other uploads, release publishing, and `.apk` packages belong
+  to a separate packager, which takes zigbuildx's output.
 - **Not tied to a project.** It knows nothing about the projects that use
   it: each one calls what it needs from its own `build.zig`.
 
@@ -83,6 +83,7 @@ It covers three jobs:
     network access while it signs.
   - `DeveloperId`: a Mac, the same four checkouts, a Developer ID Application
     certificate, and network access while it signs, for Apple's time stamp.
+  - `Pkg`: what `DeveloperId` needs, and a Developer ID Installer certificate.
 
 ## Setup
 
@@ -513,6 +514,19 @@ const out = zigbuildx.Ipa.add(b, .{
   approval, the build fails rather than signing ad hoc. `.entitlements` is
   required: the profile's are never signed in from the store. Someone must be
   at the Mac, so a build server signs from files.
+- **Entitlements without your team or app in them:** `.entitlements` may use
+  the variables Xcode's files do, filled in as the app is signed:
+  `$(AppIdentifierPrefix)` (the team ID and a dot), `$(TeamIdentifier)` (the
+  team ID) and `$(CFBundleIdentifier)` (`.identifier`). The team is the one
+  the store's token covers, or the profile's; an ad hoc signature has none, so
+  only `$(CFBundleIdentifier)` works there. Your file is not changed.
+
+  ```xml
+  <key>application-identifier</key>
+  <string>$(AppIdentifierPrefix)$(CFBundleIdentifier)</string>
+  <key>com.apple.developer.team-identifier</key>
+  <string>$(TeamIdentifier)</string>
+  ```
 - **To TestFlight:** `.upload = true`, with `.store`, validates the `.ipa` and
   uploads it with the store's App Store Connect key, under the same approval,
   which is then always asked for. Every build with it set uploads, so give it
@@ -534,7 +548,8 @@ const out = zigbuildx.Ipa.add(b, .{
   Simulator build given an identity, a profile without one, or half an
   identity; `.store` with a certificate, key or profile, or without
   `.entitlements`, or `.development` without `.store`; `.upload` without
-  `.store`, or with `.development`; an empty signing path (use `null` for
+  `.store`, or with `.development`; entitlements with any other `$(…)`, or
+  naming the team when nothing says which signs; an empty signing path (use `null` for
   none); an `.app_icon` without `.assets`; a
   file named with `=`, or named like something the bundle already holds
   (the executable, `Info.plist`, `embedded.mobileprovision`,
@@ -640,13 +655,48 @@ b.getInstallStep().dependOn(&b.addInstallBinFile(signed[0], "tool").step);
 - For an `.app`, sign the finished bundle with a packager: this signs
   executables alone.
 
+### macOS installer packages (`.pkg`)
+
+`Pkg.add` signs command line programs as `DeveloperId.add` does, and builds a
+signed installer of them:
+
+```zig
+const pkg = zigbuildx.Pkg.add(b, .{
+    .programs = &.{.{ .exe = cli, .identifier = "com.example.tool" }}, // -Dtarget=aarch64-macos
+    .identifier = "com.example.tool", // installs to /usr/local/example/tool
+    .version = zon.version,
+    .store = "/path/to/team.zsec",
+    .team = "ABCDE12345",
+});
+b.step("pkg", "Build the installer").dependOn(&b.addInstallFile(pkg, "tool.pkg").step);
+```
+
+- **What it installs:** each program, under its own name, in
+  `/usr/local/<organization>/<name>/bin`, from the identifier's last two parts;
+  that folder on `PATH` for new shells, through `/etc/paths.d/<name>`; and
+  `uninstall.sh` beside `bin/`, which removes all of it. Installing a new
+  version removes the old one first.
+- **Two identities:** the team's Developer ID Application one signs the
+  programs, and its Developer ID Installer one the package. From a store, one
+  approval covers both, and the store needs an *Apple Developer ID Installer*
+  keypath too. From files, name `.installer_certificate` and `.installer_key`
+  beside `.certificate` and `.key`.
+- **The rest is `DeveloperId`'s:** the paths, the hardened runtime and time
+  stamps, `.entitlements`, and nothing signed again while nothing changed.
+- **Not notarized:** a Mac still refuses to open a package *downloaded* by a
+  browser until it is, which a separate packager does. `sudo installer -pkg
+  <file> -target /` installs it either way.
+- **Refused:** what `DeveloperId` refuses; an identifier that is not three parts
+  of letters, digits and `-`, since they go into scripts that run as root; a
+  version that does not start with a digit. No package is ever left unsigned.
+
 ### Swift, Android and docs
 
 ```zig
 const shim = zigbuildx.Swift.addDylib(b, .{ .name = "shim", .sources = &.{b.path("swift/Shim.swift")}, .target = target, .optimize = optimize });
 zigbuildx.Swift.link(exe.root_module, "shim", shim);
 
-var android = try zigbuildx.Android.init(b);
+var android = zigbuildx.Android.init(b);
 try android.resolve();
 try android.configure(lib); // lib's target from zigbuildx.Android.resolveTarget(b, .arm64V8a, 30)
 

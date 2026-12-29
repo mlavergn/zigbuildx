@@ -1,7 +1,7 @@
 const std = @import("std");
 const log = std.log.scoped(.zigbuildx_ipa_sign);
-const mod = @import("module.zig");
 const zigcodesign = @import("zigcodesign");
+const zigbuildx = @import("../module.zig");
 
 /// Signs a bundle in process, with zigcodesign's module, and uploads it.
 ///
@@ -43,7 +43,7 @@ pub const IpaSign = struct {
     ///
     /// - `self`: The signer; it stays put while the result is used.
     /// - Returns: Its functions.
-    pub fn signer(self: *Self) mod.IpaSigner {
+    pub fn signer(self: *Self) zigbuildx.packaging.IpaSigner {
         return .{ .context = self, .sign = Self.sign, .upload = Self.upload };
     }
 
@@ -162,7 +162,7 @@ pub const IpaSign = struct {
     /// - `context`: The signer.
     /// - `signature`: The bundle and what signs it.
     /// - Returns: `error.IpaFailed` with the reason logged.
-    fn sign(context: *anyopaque, signature: mod.IpaSignature) error{IpaFailed}!void {
+    fn sign(context: *anyopaque, signature: zigbuildx.packaging.IpaSignature) error{IpaFailed}!void {
         const self: *Self = @ptrCast(@alignCast(context));
         var reason: [Self.max_reason_bytes]u8 = undefined;
         self.deinit();
@@ -178,13 +178,13 @@ pub const IpaSign = struct {
     /// - `ipa`: The `.ipa`.
     /// - `platform`: The app's platform.
     /// - Returns: `error.IpaFailed` with the reason logged.
-    fn upload(context: *anyopaque, ipa: []const u8, platform: mod.IpaPlatform) error{IpaFailed}!void {
+    fn upload(context: *anyopaque, ipa: []const u8, platform: zigbuildx.packaging.IpaPlatform) error{IpaFailed}!void {
         const self: *Self = @ptrCast(@alignCast(context));
         const key = if (self.api_key) |*read| read else {
             log.err("no App Store Connect key was read to upload {s} with", .{std.Io.Dir.path.basename(ipa)});
             return error.IpaFailed;
         };
-        return mod.IpaUpload.run(self.process_init.arena.allocator(), self.process_init.io, &mod.IpaUpload.altool, self.process_init.environ_map.get("TMPDIR"), ipa, platform, .{ .issuer_id = key.issuer_id, .key_id = key.key_id, .private_key = key.private_key });
+        return zigbuildx.packaging.IpaUpload.run(self.process_init.arena.allocator(), self.process_init.io, &zigbuildx.packaging.IpaUpload.altool, self.process_init.environ_map.get("TMPDIR"), ipa, platform, .{ .issuer_id = key.issuer_id, .key_id = key.key_id, .private_key = key.private_key });
     }
 
     /// Signs with no identity.
@@ -222,12 +222,21 @@ pub const IpaSign = struct {
     /// - `signature`: The bundle and what signs it.
     /// - `timestamp`: The time-stamp server, or `none`.
     /// - Returns: The upload's key, whose `deinit` zeroes it, or null when nothing is uploaded; zigcodesign's errors, their detail in its `AppError`.
-    fn run(allocator: std.mem.Allocator, io: std.Io, environ: std.process.Environ, signature: mod.IpaSignature, timestamp: []const u8) !?zigcodesign.secrets.ApiKeyMaterial {
+    fn run(allocator: std.mem.Allocator, io: std.Io, environ: std.process.Environ, signature: zigbuildx.packaging.IpaSignature, timestamp: []const u8) !?zigcodesign.secrets.ApiKeyMaterial {
         var api_key: ?zigcodesign.secrets.ApiKeyMaterial = null;
         errdefer if (api_key) |*key| key.deinit();
         var fs = try zigcodesign.fs.FileSystem.init(allocator, io, environ);
         defer fs.deinit();
-        if (signature.entitlements.len != 0) try Self.expectEntitlements(allocator, &fs, signature.entitlements);
+        // Owns what the entitlements' expansion makes.
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        defer arena.deinit();
+        var entitlements = signature.entitlements;
+        var template: ?zigbuildx.packaging.EntitlementsTemplate = null;
+        if (entitlements.len != 0) {
+            try Self.expectEntitlements(allocator, &fs, entitlements);
+            template = try Self.readTemplate(arena.allocator(), &fs, entitlements, signature.store.len != 0 or signature.team.len != 0);
+        }
+        var team = signature.team;
         var certificates = try zigcodesign.certificate.SigningCertificates.init(allocator, &fs);
         defer certificates.deinit();
         var profiles = try zigcodesign.signing.ProvisioningProfiles.init(allocator);
@@ -240,6 +249,7 @@ pub const IpaSign = struct {
             if (!try zigcodesign.secrets.StoreIdentity.load(allocator, io, &fs, &config, signature.app, signature.development, &certificates, &profiles)) {
                 return zigcodesign.AppError.fail(error.SecretsStore, "a Simulator build is signed ad hoc, never from the store", .{});
             }
+            team = try arena.allocator().dupe(u8, (try zigcodesign.secrets.KeypathRef.parse(config.keypath)).team);
         } else if (signature.certificate.len != 0) {
             try Self.loadFiles(&certificates, signature.certificate, signature.key);
         }
@@ -247,19 +257,40 @@ pub const IpaSign = struct {
         defer loaded.deinit();
         if (signature.store.len != 0 or signature.certificate.len != 0) try Self.expectIdentity(allocator, &loaded, &certificates, if (signature.store.len != 0) "the store's key" else signature.key, zigcodesign.Clock.unixSeconds(io));
         if (signature.profile.len != 0) try Self.expectProfile(allocator, io, &fs, signature.profile, certificates.certs.items[0]);
+        if (template) |*found| {
+            // zigcodesign takes a file; the consumer's own is never written to.
+            entitlements = try std.Io.Dir.path.join(arena.allocator(), &.{ signature.work, "expanded.entitlements" });
+            try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = entitlements, .data = try found.expanded(arena.allocator(), team, signature.identifier) });
+        }
         const apple = zigcodesign.signing.AppleCmsProvider.init();
         const cms = apple.provider();
         var command = try zigcodesign.command.Sign.init(allocator, io, &fs);
         defer command.deinit();
-        const paths = [_]zigcodesign.config.PathConfig{.{ .entitlements_xml_file = signature.entitlements }};
+        const paths = [_]zigcodesign.config.PathConfig{.{ .entitlements_xml_file = entitlements }};
         try command.run(.{
-            .paths = if (signature.entitlements.len != 0) &paths else &.{},
+            .paths = if (entitlements.len != 0) &paths else &.{},
             .timestamp_url = timestamp,
             .timestamp_stall_seconds = Self.stall_seconds,
             .input_path = signature.app,
             .provisioning_profiles = &profiles,
         }, &loaded, &cms);
         return api_key;
+    }
+
+    /// Reads an entitlements file's variables, failing on one that cannot be expanded, so it is named before anyone is asked to approve.
+    ///
+    /// - `allocator`: Owns the text; an arena.
+    /// - `fs`: Reads the file.
+    /// - `path`: The file.
+    /// - `has_team`: Whether the team that signs is, or will be, known.
+    /// - Returns: The template, or null when it names no variable; `error.CliGeneralError` naming the file and what is wrong; allocation errors.
+    fn readTemplate(allocator: std.mem.Allocator, fs: *const zigcodesign.fs.FileSystem, path: []const u8, has_team: bool) !?zigbuildx.packaging.EntitlementsTemplate {
+        const data = try Self.readFile(fs, path);
+        defer fs.allocator.free(data);
+        const template = zigbuildx.packaging.EntitlementsTemplate.init(try allocator.dupe(u8, data));
+        if (!template.hasVariables()) return null;
+        if (try template.problem(allocator, has_team)) |reason| return zigcodesign.AppError.fail(error.CliGeneralError, "the entitlements in {s} {s}", .{ path, reason });
+        return template;
     }
 
     /// Fails unless a provisioning profile holds the signing certificate and is in date.
@@ -462,10 +493,11 @@ const TestPlace = struct {
     /// - `self`: The place.
     /// - `signature`: What signs the app; its `app` and `identifier` are the place's.
     /// - Returns: `IpaSign.run`'s errors.
-    fn sign(self: *Self, signature: mod.IpaSignature) !void {
+    fn sign(self: *Self, signature: zigbuildx.packaging.IpaSignature) !void {
         var with_app = signature;
         with_app.app = self.app;
         with_app.identifier = test_app;
+        with_app.work = std.Io.Dir.path.dirname(self.app).?;
         var key = try IpaSign.run(std.testing.allocator, std.testing.io, .{ .block = .empty }, with_app, "none");
         if (key) |*read| {
             defer read.deinit();
@@ -490,11 +522,11 @@ const TestPlace = struct {
     /// - `signature`: What signs the app.
     /// - `reason`: Part of the reason.
     /// - Returns: `error.TestUnexpectedResult` when it signs, says something else or leaves a signature.
-    fn expectRefused(self: *Self, signature: mod.IpaSignature, reason: []const u8) !void {
+    fn expectRefused(self: *Self, signature: zigbuildx.packaging.IpaSignature, reason: []const u8) !void {
         var buffer: [IpaSign.max_reason_bytes]u8 = undefined;
         const text = if (self.sign(signature)) |_| "signed" else |err| IpaSign.describe(err, &buffer);
         if (std.mem.find(u8, text, reason) == null) {
-            std.debug.print("expected \"{s}\" in \"{s}\"\n", .{ reason, text });
+            log.warn("expected \"{s}\" in \"{s}\"", .{ reason, text });
             return error.TestUnexpectedResult;
         }
         try std.testing.expectError(error.FileNotFound, self.tmp.dir.statFile(std.testing.io, "App.app/_CodeSignature/CodeResources", .{}));
@@ -514,7 +546,7 @@ test "signing from a store embeds the app's profile and signs with its identity"
 test "signing from a store refuses without a token kept, with a stray or another store's, unapproved, and what the store lacks" {
     var place = try TestPlace.init(std.testing.io);
     defer place.deinit();
-    const from_store: mod.IpaSignature = .{ .app = "", .store = place.store, .development = true, .entitlements = place.entitlements };
+    const from_store: zigbuildx.packaging.IpaSignature = .{ .app = "", .store = place.store, .development = true, .entitlements = place.entitlements };
     // The store holds a development identity alone.
     var changed = from_store;
     changed.development = false;
@@ -603,6 +635,45 @@ test "signing names entitlements that do not read, before anyone is asked" {
     try std.testing.expectEqual(0, zigcodesign.secrets.zigsecrets.access.TestTouchId.asked);
 }
 
+test "signing expands the entitlements' variables with the team that signs and the app" {
+    const io = std.testing.io;
+    var place = try TestPlace.init(io);
+    defer place.deinit();
+    const text = "<plist version=\"1.0\"><dict><key>application-identifier</key><string>$(AppIdentifierPrefix)$(CFBundleIdentifier)</string><key>com.apple.developer.team-identifier</key><string>$(TeamIdentifier)</string></dict></plist>";
+    const entitlements = try place.addFile(io, "app.entitlements", text);
+    // The store's token says the team; a profile's team comes with it.
+    for ([_]zigbuildx.packaging.IpaSignature{
+        .{ .app = "", .store = place.store, .development = true, .entitlements = entitlements },
+        .{ .app = "", .certificate = place.certificate, .key = place.key, .team = test_team, .entitlements = entitlements },
+    }) |signature| {
+        // Others between: signed with none, the app would keep the last ones.
+        try place.sign(.{ .app = "", .entitlements = place.entitlements });
+        try std.testing.expect(!try place.signedHolds("<string>" ++ test_team ++ "." ++ test_app ++ "</string>"));
+        try place.sign(signature);
+        try std.testing.expect(try place.signedHolds("<string>" ++ test_team ++ "." ++ test_app ++ "</string>"));
+        try std.testing.expect(try place.signedHolds("<string>" ++ test_team ++ "</string>"));
+        try std.testing.expect(!try place.signedHolds("$("));
+    }
+    // The file itself is left as it was.
+    try std.testing.expectEqualStrings(text, try place.tmp.dir.readFileAlloc(io, "app.entitlements", place.arena.allocator(), std.Io.Limit.limited(4096)));
+    // Ad hoc there is no team, but the app is known.
+    try place.sign(.{ .app = "", .entitlements = try place.addFile(io, "adhoc.entitlements", "<plist version=\"1.0\"><dict><key>group</key><string>group.$(CFBundleIdentifier)</string></dict></plist>") });
+    try std.testing.expect(try place.signedHolds("<string>group." ++ test_app ++ "</string>"));
+}
+
+test "signing names an entitlements variable it cannot expand, before anyone is asked" {
+    const io = std.testing.io;
+    var place = try TestPlace.init(io);
+    defer place.deinit();
+    zigcodesign.secrets.zigsecrets.access.TestTouchId.reset();
+    const unknown = try place.addFile(io, "unknown.entitlements", "<plist version=\"1.0\"><dict><key>x</key><string>$(PRODUCT_NAME)</string></dict></plist>");
+    try place.expectRefused(.{ .app = "", .store = place.store, .development = true, .entitlements = unknown }, "unknown.entitlements name $(PRODUCT_NAME)");
+    const teamed = try place.addFile(io, "teamed.entitlements", "<plist version=\"1.0\"><dict><key>x</key><string>$(TeamIdentifier)</string></dict></plist>");
+    try place.expectRefused(.{ .app = "", .entitlements = teamed }, "says which team signs");
+    try place.expectRefused(.{ .app = "", .certificate = place.certificate, .key = place.key, .entitlements = teamed }, "says which team signs");
+    try std.testing.expectEqual(0, zigcodesign.secrets.zigsecrets.access.TestTouchId.asked);
+}
+
 test "signing with an identity's files, then ad hoc, reads no store" {
     var place = try TestPlace.init(std.testing.io);
     defer place.deinit();
@@ -617,7 +688,7 @@ test "signing with an identity's files refuses a key it cannot read, another ide
     const io = std.testing.io;
     var place = try TestPlace.init(io);
     defer place.deinit();
-    const from_files: mod.IpaSignature = .{ .app = "", .certificate = place.certificate, .key = place.key };
+    const from_files: zigbuildx.packaging.IpaSignature = .{ .app = "", .certificate = place.certificate, .key = place.key };
     var changed = from_files;
     // zigcodesign ignores a block it does not know by its label.
     for ([_][]const u8{ "ENCRYPTED PRIVATE KEY", "EC PRIVATE KEY" }) |label| {
@@ -658,7 +729,7 @@ test "signing with an identity's files refuses a profile that expired or lacks t
     defer place.deinit();
     const identity = try place.addIdentity(io, "distribution", .appleDistribution);
     const stranger = try place.addIdentity(io, "stranger", .appleDistribution);
-    var signature: mod.IpaSignature = .{ .app = "", .certificate = identity.certificate, .key = identity.key };
+    var signature: zigbuildx.packaging.IpaSignature = .{ .app = "", .certificate = identity.certificate, .key = identity.key };
     signature.profile = try place.addFile(io, "expired.mobileprovision", try place.profileFor(identity, "2020-01-01T00:00:00Z", false));
     try place.expectRefused(signature, "has expired");
     signature.profile = try place.addFile(io, "stranger.mobileprovision", try place.profileFor(stranger, "2099-01-01T00:00:00Z", false));

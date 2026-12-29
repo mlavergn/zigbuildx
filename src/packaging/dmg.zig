@@ -1,7 +1,7 @@
 const std = @import("std");
 const log = std.log.scoped(.zigbuildx_dmg);
-const zigbuildx = @import("../module.zig");
 const builtin = @import("builtin");
+const zigbuildx = @import("../module.zig");
 
 /// Writes a plain macOS disk image: an `.app` and a link to `/Applications` to drag it onto.
 ///

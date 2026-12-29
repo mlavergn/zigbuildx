@@ -1,8 +1,8 @@
 const std = @import("std");
 const log = std.log.scoped(.zigbuildx_vendor);
-const mod = @import("module.zig");
-const zigbuildx = @import("../module.zig");
 const builtin = @import("builtin");
+const zigbuildx = @import("../module.zig");
+const mod = @import("module.zig");
 
 /// One entry of the tree `Vendor` writes into a tarball.
 const TreeEntry = struct {

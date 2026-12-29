@@ -1,25 +1,14 @@
 const std = @import("std");
-const mod = @import("module.zig");
-const zigbuildx = @import("../module.zig");
 const builtin = @import("builtin");
-
-/// One macOS program `DeveloperId.add` signs.
-pub const DeveloperIdProgram = struct {
-    const Self = @This();
-    /// The program, built for a macOS target: a plain executable, not an `.app`.
-    exe: *std.Build.Step.Compile,
-    /// The signature's identifier, reverse DNS (`com.example.tool`): macOS knows the program by it and the team from one version to the next, so keep it.
-    identifier: []const u8,
-    /// An entitlements plist signed in; null for none, which most programs need.
-    entitlements: ?std.Build.LazyPath = null,
-};
+const zigbuildx = @import("../module.zig");
+const mod = @import("module.zig");
 
 /// What `DeveloperId.add` signs, and the identity it signs with: a zigsecrets
 /// store's (`store` and `team`), or files' (`certificate` and `key`).
 pub const DeveloperIdOptions = struct {
     const Self = @This();
     /// The programs. One approval signs them all, so name every one here rather than adding a step for each.
-    programs: []const DeveloperIdProgram,
+    programs: []const mod.DeveloperIdProgram,
     /// The zigsecrets store (`.zsec`) holding the team's Developer ID
     /// Application identity, under `codesign/apple/<team ID>/developerid-app/`,
     /// read with the token this Mac's login keychain keeps for the team's Mac
@@ -55,6 +44,22 @@ pub const DeveloperId = struct {
     /// - `options`: The programs and the identity.
     /// - Returns: Each program's signed copy, in `programs`' order; the step fails while the options have a problem.
     pub fn add(b: *std.Build, options: DeveloperIdOptions) []const std.Build.LazyPath {
+        const run = Self.addRun(b, Self.command_name, options);
+        const signed = b.allocator.alloc(std.Build.LazyPath, options.programs.len) catch @panic("OOM");
+        for (options.programs, signed) |program, *path| {
+            Self.addProgram(b, run, program);
+            path.* = run.addOutputFileArg2(program.exe.name, .{ .prefix = "--out=" });
+        }
+        return signed;
+    }
+
+    /// Declares a run of one of the signing tool's commands that take a Developer ID, with the identity's arguments; `Pkg` shares it.
+    ///
+    /// - `b`: The build graph.
+    /// - `command`: The command.
+    /// - `options`: The programs, checked but not yet added, and the identity.
+    /// - Returns: The step, which fails while the options have a problem.
+    pub fn addRun(b: *std.Build, command: []const u8, options: DeveloperIdOptions) *std.Build.Step.Run {
         const checkouts = mod.SigningCheckouts.folder(b) catch |err| std.process.fatal("cannot resolve the package root [{any}]", .{err});
         const unsignable = mod.SigningCheckouts.problem(b, "developer id", checkouts) catch @panic("OOM");
         const run = if (unsignable == null) zigbuildx.deps.ToolArtifact.addSigning(b, checkouts) else b.addRunArtifact(zigbuildx.deps.ToolArtifact.add(b));
@@ -63,23 +68,35 @@ pub const DeveloperId = struct {
         run.setName("developer id");
         // The identity's paths are plain arguments, resolved by the tool from the package root: their contents are never copied into the cache.
         run.setCwd(b.path("."));
-        run.addArg(Self.command_name);
+        run.addArg(command);
         if (options.store) |store| run.addArg(b.fmt("--store={s}", .{store}));
         if (options.team) |team| run.addArg(b.fmt("--team={s}", .{team}));
-        if (options.certificate) |certificate| {
-            run.addArg(b.fmt("--certificate={s}", .{certificate}));
-            // Tracked by its hash, so another certificate at the same path signs every program again.
-            run.addFileInput(if (std.Io.Dir.path.isAbsolute(certificate)) b.graph.cwdRelativePath(certificate) else b.path(certificate));
-        }
+        if (options.certificate) |certificate| Self.addCertificate(b, run, "--certificate=", certificate);
         if (options.key) |key| run.addArg(b.fmt("--key={s}", .{key}));
-        const signed = b.allocator.alloc(std.Build.LazyPath, options.programs.len) catch @panic("OOM");
-        for (options.programs, signed) |program, *path| {
-            run.addFileArg2(program.exe.getEmittedBin(), .{ .prefix = "--in=" });
-            run.addArg(b.fmt("--identifier={s}", .{program.identifier}));
-            if (program.entitlements) |entitlements| run.addFileArg2(entitlements, .{ .prefix = "--entitlements=" });
-            path.* = run.addOutputFileArg2(program.exe.name, .{ .prefix = "--out=" });
-        }
-        return signed;
+        return run;
+    }
+
+    /// Adds a certificate's file to a run.
+    ///
+    /// - `b`: The build graph.
+    /// - `run`: The run.
+    /// - `prefix`: The argument's start.
+    /// - `certificate`: The file, absolute or from the package root.
+    pub fn addCertificate(b: *std.Build, run: *std.Build.Step.Run, prefix: []const u8, certificate: []const u8) void {
+        run.addArg(b.fmt("{s}{s}", .{ prefix, certificate }));
+        // Tracked by its hash, so another certificate at the same path signs every program again.
+        run.addFileInput(if (std.Io.Dir.path.isAbsolute(certificate)) b.graph.cwdRelativePath(certificate) else b.path(certificate));
+    }
+
+    /// Adds a program to a run, all but where its signed copy goes, which comes next.
+    ///
+    /// - `b`: The build graph.
+    /// - `run`: The run.
+    /// - `program`: The program.
+    pub fn addProgram(b: *std.Build, run: *std.Build.Step.Run, program: mod.DeveloperIdProgram) void {
+        run.addFileArg2(program.exe.getEmittedBin(), .{ .prefix = "--in=" });
+        run.addArg(b.fmt("--identifier={s}", .{program.identifier}));
+        if (program.entitlements) |entitlements| run.addFileArg2(entitlements, .{ .prefix = "--entitlements=" });
     }
 
     /// Describes the first thing wrong with `options`, as the build's failure message.
@@ -164,7 +181,7 @@ test "developer id problem names the first bad option" {
     programs[0].fill("tool", .macos);
     programs[1].fill("Tool", .macos);
     programs[2].fill("other", .windows);
-    const tool = DeveloperIdProgram{ .exe = &programs[0].exe, .identifier = "com.example.tool" };
+    const tool = mod.DeveloperIdProgram{ .exe = &programs[0].exe, .identifier = "com.example.tool" };
     const stored = DeveloperIdOptions{ .programs = &.{tool}, .store = "../secrets/team.zsec", .team = "ABCDE12345" };
     const filed = DeveloperIdOptions{ .programs = &.{tool}, .certificate = "id.cer", .key = "id.pem" };
     try std.testing.expectEqual(null, try DeveloperId.problem(allocator, stored, .macos));

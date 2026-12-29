@@ -1,0 +1,8 @@
+#!/bin/bash
+
+# The installer runs this as root. An earlier version goes first, so no file it dropped is left behind.
+# Only a script root owns is run: anyone able to write one there could otherwise have it run as root.
+if [ -f "{location}/uninstall.sh" ] && [ -O "{location}/uninstall.sh" ]; then
+	"{location}/uninstall.sh"
+fi
+exit 0

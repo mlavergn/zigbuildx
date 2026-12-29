@@ -1,7 +1,7 @@
 const std = @import("std");
 const log = std.log.scoped(.zigbuildx_stage);
-const mod = @import("module.zig");
 const zigbuildx = @import("../module.zig");
+const mod = @import("module.zig");
 
 /// How far `Stage.stage` has got with a sibling.
 const State = enum {

@@ -1,6 +1,6 @@
 const std = @import("std");
-const mod = @import("module.zig");
 const zigbuildx = @import("../module.zig");
+const mod = @import("module.zig");
 
 /// What a package says about itself: a project's `package.zon`, every field optional.
 ///

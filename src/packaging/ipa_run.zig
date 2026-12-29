@@ -1,8 +1,8 @@
 const std = @import("std");
 const log = std.log.scoped(.zigbuildx_ipa);
-const mod = @import("module.zig");
-const zigbuildx = @import("../module.zig");
 const builtin = @import("builtin");
+const zigbuildx = @import("../module.zig");
+const mod = @import("module.zig");
 
 /// What the `ipa` command was asked to build, read from its command line.
 const IpaRequest = struct {
@@ -359,11 +359,12 @@ pub const IpaRun = struct {
     /// - Returns: `error.IpaFailed` when the profile is for another app or the signer fails, `error.ToolFailed` from a tool; IO errors.
     fn sign(allocator: std.mem.Allocator, io: std.Io, request: IpaRequest, app: []const u8, work: []const u8, signing: mod.IpaSigner) !void {
         var entitlements = request.entitlements;
+        var team: []const u8 = "";
         if (request.profile.len != 0) {
             const decoded = try std.Io.Dir.path.join(allocator, &.{ work, "profile.plist" });
             try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = decoded, .data = try zigbuildx.core.Process.output(allocator, io, &.{ security, "cms", "-D", "-i", request.profile }) });
             const app_id = try zigbuildx.core.Process.output(allocator, io, &.{ plist_buddy, "-c", "Print :Entitlements:application-identifier", decoded });
-            const team = try zigbuildx.core.Process.output(allocator, io, &.{ plist_buddy, "-c", "Print :TeamIdentifier:0", decoded });
+            team = try zigbuildx.core.Process.output(allocator, io, &.{ plist_buddy, "-c", "Print :TeamIdentifier:0", decoded });
             if (!Self.profileCovers(app_id, team, request.identifier)) return Self.fail("{s}: the profile is for {s}, not {s}.{s}", .{ request.profile, app_id, team, request.identifier });
             try zigbuildx.core.Process.run(allocator, io, &.{ ditto, request.profile, try std.Io.Dir.path.join(allocator, &.{ app, "embedded.mobileprovision" }) });
             if (entitlements.len == 0) {
@@ -381,6 +382,8 @@ pub const IpaRun = struct {
             .key = request.key,
             .profile = request.profile,
             .entitlements = entitlements,
+            .team = team,
+            .work = work,
             .store = request.store,
             .development = request.development,
             .upload = request.upload,

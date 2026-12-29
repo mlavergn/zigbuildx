@@ -1,7 +1,7 @@
 const std = @import("std");
 const log = std.log.scoped(.zigbuildx_sync);
-const mod = @import("module.zig");
 const zigbuildx = @import("../module.zig");
+const mod = @import("module.zig");
 
 /// A worktree dependency, as the manifests declare it.
 const Worktree = struct {
@@ -107,7 +107,7 @@ pub const Sync = struct {
     /// - `io`: IO for the filesystem and `git`.
     /// - `root`: The consumer's absolute root.
     /// - Returns: The run.
-    pub fn init(allocator: std.mem.Allocator, io: std.Io, root: []const u8) !Self {
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, root: []const u8) Self {
         return .{ .allocator = allocator, .io = io, .root = root };
     }
 
@@ -1359,7 +1359,7 @@ test "cloneSiblings follows siblings through a cycle and leaves their pins alone
     try tree.upstream("leaf", try tree.allocator().print(".mid = .{{ .path = \"../mid\", .clone = \"{s}/origin/mid\" }}, .own = .{{ .path = \"deps/own\", .clone = \"{s}/origin/own\", .tag = \"v1\" }},", .{ tree.root, tree.root }));
     try tree.upstream("mid", try tree.allocator().print(".leaf = .{{ .path = \"../leaf\", .clone = \"{s}/origin/leaf\" }},", .{tree.root}));
     try tree.consumer(try tree.allocator().print(".mid = .{{ .path = \"../mid\", .clone = \"{s}/origin/mid\" }}, .local = .{{ .path = \"../local\" }},", .{tree.root}));
-    var run_ = try Sync.init(tree.allocator(), tree.io, try tree.path("consumer"));
+    var run_ = Sync.init(tree.allocator(), tree.io, try tree.path("consumer"));
     try run_.cloneSiblings();
     try std.testing.expect(run_.changed);
     try tree.tmp.dir.access(tree.io, "leaf/build.zig", .{});
@@ -1487,14 +1487,14 @@ test "cloneSiblings fills in a checkout a clone left empty" {
     try tree.run(&.{ "git", "init", "--quiet", "--initial-branch=main", empty });
     try tree.run(&.{ "git", "-C", empty, "remote", "add", "origin", try tree.path("origin/mid") });
     try tree.consumer(try tree.sibling("mid"));
-    var run_ = try Sync.init(tree.allocator(), tree.io, try tree.path("consumer"));
+    var run_ = Sync.init(tree.allocator(), tree.io, try tree.path("consumer"));
     try run_.cloneSiblings();
     try std.testing.expect(run_.changed);
     try tree.tmp.dir.access(tree.io, "mid/build.zig.zon", .{});
     try std.testing.expectEqualStrings(try tree.rev("origin/mid", "HEAD"), try tree.rev("mid", "HEAD"));
     // On the branch, tracking it, so the next update follows it.
     try std.testing.expectEqualStrings(try tree.rev("origin/mid", "HEAD"), try tree.rev("mid", "@{u}"));
-    var again = try Sync.init(tree.allocator(), tree.io, try tree.path("consumer"));
+    var again = Sync.init(tree.allocator(), tree.io, try tree.path("consumer"));
     try again.cloneSiblings();
     try std.testing.expect(!again.changed);
 }
@@ -1508,14 +1508,14 @@ test "cloneSiblings refuses an empty checkout of an empty remote, and a director
     try tree.run(&.{ "git", "init", "--quiet", empty });
     try tree.run(&.{ "git", "-C", empty, "remote", "add", "origin", bare });
     try tree.consumer(try tree.sibling("mid"));
-    var run_ = try Sync.init(tree.allocator(), tree.io, try tree.path("consumer"));
+    var run_ = Sync.init(tree.allocator(), tree.io, try tree.path("consumer"));
     try std.testing.expectError(error.DepsFailed, run_.cloneSiblings());
     try std.testing.expect(std.mem.find(u8, run_.problem, "has no commits yet") != null);
 
     // Files of its own: never touched.
     try tree.write("junk/notes", "x");
     try tree.consumer(try tree.sibling("junk"));
-    var junk = try Sync.init(tree.allocator(), tree.io, try tree.path("consumer"));
+    var junk = Sync.init(tree.allocator(), tree.io, try tree.path("consumer"));
     try std.testing.expectError(error.DepsFailed, junk.cloneSiblings());
     try std.testing.expect(std.mem.find(u8, junk.problem, "is not a Zig package") != null);
     try tree.tmp.dir.access(tree.io, "junk/notes", .{});
@@ -1563,7 +1563,7 @@ test "cloneSiblings unpacks a sibling's own archive dependency" {
     const one = try tree.zip("zips/one.zip", &.{.{ "amalg-1/sqlite3.c", "one" }});
     try tree.upstream("mid", try tree.allocator().print(".amalg = .{{ .path = \"../amalg\", .archive = \"{s}\" }},", .{one}));
     try tree.consumer(try tree.sibling("mid"));
-    var run_ = try Sync.init(tree.allocator(), tree.io, try tree.path("consumer"));
+    var run_ = Sync.init(tree.allocator(), tree.io, try tree.path("consumer"));
     try run_.cloneSiblings();
     try std.testing.expect(run_.unpacked);
     try tree.tmp.dir.access(tree.io, "amalg/sqlite3.c", .{});
@@ -1631,7 +1631,7 @@ test "cloneSiblings fills in an empty checkout at its tag" {
     try tree.run(&.{ "git", "init", "--quiet", "--initial-branch=main", empty });
     try tree.run(&.{ "git", "-C", empty, "remote", "add", "origin", try tree.path("origin/mid") });
     try tree.consumer(try tree.siblingWith("mid", ".tag = \"v1\","));
-    var run_ = try Sync.init(tree.allocator(), tree.io, try tree.path("consumer"));
+    var run_ = Sync.init(tree.allocator(), tree.io, try tree.path("consumer"));
     try run_.cloneSiblings();
     try std.testing.expect(run_.changed);
     try std.testing.expectEqualStrings(try tree.rev("origin/mid", "v1"), try tree.rev("mid", "HEAD"));

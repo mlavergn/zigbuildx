@@ -12,8 +12,12 @@ pub const IpaSignature = struct {
     key: []const u8 = "",
     /// The provisioning profile, already in the bundle, to check against the identity; empty for none, or with `store`.
     profile: []const u8 = "",
-    /// The entitlements signed in; empty for none.
+    /// The entitlements signed in, their variables (`EntitlementsTemplate`) still to expand; empty for none.
     entitlements: []const u8 = "",
+    /// The team `profile` is for, which the entitlements' variables take; empty without one, or with `store`, whose token says.
+    team: []const u8 = "",
+    /// A scratch folder the expanded entitlements are written to; its owner removes it.
+    work: []const u8 = "",
     /// The zigsecrets store the identity and profile are read from; empty for none.
     store: []const u8 = "",
     /// With `store`: the development identity and profile.

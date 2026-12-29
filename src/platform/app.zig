@@ -1,123 +1,6 @@
 const std = @import("std");
 const zigbuildx = @import("../module.zig");
-
-/// A file placed in an app bundle under its own name.
-pub const AppFile = struct {
-    const Self = @This();
-    /// The file.
-    path: std.Build.LazyPath,
-    /// Its name in the bundle directory it lands in: `libshim.dylib` in `Contents/Frameworks`.
-    name: []const u8,
-};
-
-/// What a Linux desktop entry's launcher may hand the app on its command line:
-/// the `Exec` field code (`%f`, `%F`, `%u`, `%U`).
-pub const AppOpens = enum {
-    const Self = @This();
-    /// Nothing: the app opens no files (no field code).
-    nothing,
-    /// One local file or folder (`%f`).
-    file,
-    /// Any number of local files or folders (`%F`).
-    files,
-    /// One file or URL (`%u`).
-    url,
-    /// Any number of files or URLs (`%U`).
-    urls,
-
-    /// Returns the `Exec` field code, with the space before it.
-    ///
-    /// - `self`: What the app opens.
-    /// - Returns: ` %f`, ` %F`, ` %u` or ` %U`, or empty for `nothing`.
-    fn execSuffix(self: Self) []const u8 {
-        return switch (self) {
-            .nothing => "",
-            .file => " %f",
-            .files => " %F",
-            .url => " %u",
-            .urls => " %U",
-        };
-    }
-};
-
-/// What `App.addBundle` assembles and `App.addInstall` installs.
-pub const AppBundle = struct {
-    const Self = @This();
-    /// The app's name, as people see it: `Hello` builds `Hello.app/Contents/MacOS/Hello`,
-    /// and the desktop entry's `Name`; the Linux files' name comes from it too, unless `linux_name` is set.
-    name: []const u8,
-    /// The bundle identifier, reverse DNS (`com.example.hello`): `CFBundleIdentifier`.
-    identifier: []const u8,
-    /// The version, such as `build.zig.zon`'s: `CFBundleShortVersionString` and
-    /// `CFBundleVersion`, without a pre-release or build suffix (`1.2.0-rc1` gives `1.2.0`).
-    version: []const u8,
-    /// The executable; its target picks the layout.
-    exe: *std.Build.Step.Compile,
-    /// The macOS icon, installed as `Contents/Resources/<name>.icns`; null for none.
-    icns: ?std.Build.LazyPath = null,
-    /// The Linux icon, a 256×256 PNG under `share/icons/hicolor`; null for none.
-    png: ?std.Build.LazyPath = null,
-    /// Dynamic libraries for `Contents/Frameworks`; any adds the
-    /// `@executable_path/../Frameworks` rpath to `exe`.
-    frameworks: []const AppFile = &.{},
-    /// Files for `Contents/Resources`.
-    resources: []const AppFile = &.{},
-    /// Raw `<key>…</key>` lines added at the end of `Info.plist`'s dictionary;
-    /// never `CFBundleDocumentTypes`, which every bundle has (`App.document_types`).
-    plist_extra: []const u8 = "",
-    /// The desktop entry's `Comment`; empty for none.
-    comment: []const u8 = "",
-    /// The desktop entry's `Categories`.
-    categories: []const u8 = "Development;",
-    /// What the desktop entry's launcher hands the app: `.file` passes one
-    /// file (`Exec=<name> %f`).
-    opens: AppOpens = .nothing,
-    /// The desktop entry's `MimeType`, the types a file manager offers the app
-    /// for (`text/plain;inode/directory;`); empty for none. Needs `opens`.
-    mime_types: []const u8 = "",
-    /// A directory under the prefix the Linux layout goes in (`Hello` gives
-    /// `Hello/bin`, `Hello/share/…`); empty for the prefix itself.
-    linux_subdir: []const u8 = "",
-    /// The name the Linux layout's files take, as Linux names them (`hello`
-    /// gives `bin/hello`, `hello.desktop`, the icon `hello.png`, and the
-    /// window class `StartupWMClass` expects, the executable's name); empty for
-    /// `name` in lowercase with hyphens for spaces (`Hello World` gives `hello-world`).
-    linux_name: []const u8 = "",
-
-    /// The name the Linux layout's files take.
-    ///
-    /// - `self`: The app.
-    /// - `allocator`: Owns the name.
-    /// - Returns: `linux_name`, or when it is empty `name` with ASCII letters in lowercase and a hyphen for each space; allocation errors.
-    pub fn linuxName(self: *const Self, allocator: std.mem.Allocator) ![]u8 {
-        if (self.linux_name.len != 0) return allocator.dupe(u8, self.linux_name);
-        const file_name = try allocator.alloc(u8, self.name.len);
-        for (self.name, file_name) |from, *to| to.* = if (std.ascii.isWhitespace(from)) '-' else std.ascii.toLower(from);
-        return file_name;
-    }
-
-    /// The desktop entry's path under a Linux prefix.
-    ///
-    /// - `self`: The app.
-    /// - `allocator`: Owns the path.
-    /// - Returns: `share/applications/<linux name>.desktop`; allocation errors.
-    pub fn linuxDesktopPath(self: *const Self, allocator: std.mem.Allocator) ![]u8 {
-        const file_name = try self.linuxName(allocator);
-        defer allocator.free(file_name);
-        return allocator.print("{s}/{s}.desktop", .{ App.linux_applications, file_name });
-    }
-
-    /// The icon's path under a Linux prefix.
-    ///
-    /// - `self`: The app.
-    /// - `allocator`: Owns the path.
-    /// - Returns: `share/icons/hicolor/256x256/apps/<linux name>.png`; allocation errors.
-    pub fn linuxIconPath(self: *const Self, allocator: std.mem.Allocator) ![]u8 {
-        const file_name = try self.linuxName(allocator);
-        defer allocator.free(file_name);
-        return allocator.print("{s}/{s}/apps/{s}.png", .{ App.linux_icon_theme, App.linux_icon_size, file_name });
-    }
-};
+const mod = @import("module.zig");
 
 /// Installs a GUI executable the way its platform expects.
 ///
@@ -170,7 +53,7 @@ pub const App = struct {
     /// - `b`: The build graph.
     /// - `options`: The app.
     /// - Returns: The `<name>.app` directory, or null when the target is not macOS.
-    pub fn addBundle(b: *std.Build, options: AppBundle) ?std.Build.LazyPath {
+    pub fn addBundle(b: *std.Build, options: mod.AppBundle) ?std.Build.LazyPath {
         const target = Self.targetOf(b, options);
         if (target.result.os.tag != .macos) return null;
         const bundle = b.fmt("{s}.app", .{options.name});
@@ -196,7 +79,7 @@ pub const App = struct {
     /// - `options`: The app.
     /// - `bundle`: `addBundle`'s answer for these options, or null to assemble it here.
     /// - Returns: The install step, not yet attached to any step.
-    pub fn addInstall(b: *std.Build, options: AppBundle, bundle: ?std.Build.LazyPath) *std.Build.Step {
+    pub fn addInstall(b: *std.Build, options: mod.AppBundle, bundle: ?std.Build.LazyPath) *std.Build.Step {
         const target = Self.targetOf(b, options);
         switch (target.result.os.tag) {
             .macos => {
@@ -221,7 +104,7 @@ pub const App = struct {
     /// - `b`: The build graph.
     /// - `options`: The app.
     /// - Returns: The entry; the step writing it fails while the options have a problem.
-    pub fn addDesktopEntry(b: *std.Build, options: AppBundle) std.Build.LazyPath {
+    pub fn addDesktopEntry(b: *std.Build, options: mod.AppBundle) std.Build.LazyPath {
         const file_name = options.linuxName(b.allocator) catch @panic("OOM");
         const files = b.addWriteFiles();
         files.step.name = b.fmt("desktop entry {s}", .{file_name});
@@ -347,7 +230,7 @@ pub const App = struct {
     /// - `b`: The build graph.
     /// - `options`: The app.
     /// - Returns: The executable's install step, which depends on the others.
-    fn addLinuxInstall(b: *std.Build, options: AppBundle) *std.Build.Step {
+    fn addLinuxInstall(b: *std.Build, options: mod.AppBundle) *std.Build.Step {
         const subdir = options.linux_subdir;
         const file_name = options.linuxName(b.allocator) catch @panic("OOM");
         const bin = Self.linuxPath(b.allocator, subdir, "bin") catch @panic("OOM");
@@ -373,7 +256,7 @@ pub const App = struct {
     /// - `b`: The build graph.
     /// - `options`: The app.
     /// - Returns: The failing step, for the steps that must not run, or null when nothing is wrong.
-    fn addProblemFail(b: *std.Build, options: AppBundle) ?*std.Build.Step {
+    fn addProblemFail(b: *std.Build, options: mod.AppBundle) ?*std.Build.Step {
         const message = Self.problem(b.allocator, options) catch @panic("OOM") orelse return null;
         return &b.addFail(message).step;
     }
@@ -383,7 +266,7 @@ pub const App = struct {
     /// - `b`: The build graph.
     /// - `options`: The app.
     /// - Returns: The target.
-    fn targetOf(b: *std.Build, options: AppBundle) std.Build.ResolvedTarget {
+    fn targetOf(b: *std.Build, options: mod.AppBundle) std.Build.ResolvedTarget {
         return options.exe.root_module.resolved_target orelse b.graph.host;
     }
 
@@ -403,7 +286,7 @@ pub const App = struct {
     /// - `allocator`: Owns the message.
     /// - `options`: The app.
     /// - Returns: The message, or null when nothing is wrong; allocation errors.
-    fn problem(allocator: std.mem.Allocator, options: AppBundle) !?[]u8 {
+    fn problem(allocator: std.mem.Allocator, options: mod.AppBundle) !?[]u8 {
         if (try Self.bundleProblem(allocator, options.name, options.identifier, options.version)) |message| return message;
         if (options.linux_name.len != 0 and !Self.isValidName(options.linux_name)) {
             return try allocator.print("{s}: linux_name \"{s}\" must not be . or .., with no / \\ \" ` $ % or line break", .{ options.name, options.linux_name });
@@ -417,7 +300,7 @@ pub const App = struct {
         if (options.linux_subdir.len != 0 and !zigbuildx.core.File.isContainedPath(options.linux_subdir)) {
             return try allocator.print("{s}: linux_subdir \"{s}\" must be a relative path with no . or .. part", .{ options.name, options.linux_subdir });
         }
-        for ([_][]const AppFile{ options.frameworks, options.resources }) |files| for (files) |file| {
+        for ([_][]const mod.AppFile{ options.frameworks, options.resources }) |files| for (files) |file| {
             if (try Self.bundleFileProblem(allocator, options.name, file.name)) |message| return message;
         };
         return null;
@@ -439,7 +322,7 @@ pub const App = struct {
     /// - `version`: Both version keys' value, from `bundleVersion`.
     /// - `macos_min`: `LSMinimumSystemVersion`, from `macosMin`.
     /// - Returns: The plist's XML; allocation errors.
-    fn plistText(allocator: std.mem.Allocator, options: AppBundle, version: []const u8, macos_min: []const u8) ![]u8 {
+    fn plistText(allocator: std.mem.Allocator, options: mod.AppBundle, version: []const u8, macos_min: []const u8) ![]u8 {
         var arena = std.heap.ArenaAllocator.init(allocator);
         defer arena.deinit();
         const scratch = arena.allocator();
@@ -484,7 +367,7 @@ pub const App = struct {
     /// - `allocator`: Owns the text.
     /// - `options`: The app.
     /// - Returns: The entry; allocation errors.
-    fn desktopText(allocator: std.mem.Allocator, options: AppBundle) ![]u8 {
+    fn desktopText(allocator: std.mem.Allocator, options: mod.AppBundle) ![]u8 {
         var text: std.ArrayList(u8) = .empty;
         errdefer text.deinit(allocator);
         try text.print(allocator, "[Desktop Entry]\nType=Application\nName={s}\n", .{options.name});
@@ -516,7 +399,7 @@ const TestApp = struct {
     /// Returns an app for the text tests, which never read its executable.
     ///
     /// - Returns: The app.
-    fn bundle() AppBundle {
+    fn bundle() mod.AppBundle {
         // SAFETY: the text builders and checks under test never read `exe`.
         return .{ .name = "Hello", .identifier = "com.example.hello", .version = "1.2.0", .exe = undefined };
     }
@@ -721,7 +604,7 @@ test "desktopText writes the entry, leaving out an empty comment, a missing icon
 
 test "desktopText gives Exec the field code of what the app opens" {
     const allocator = std.testing.allocator;
-    const cases = [_]struct { AppOpens, []const u8 }{
+    const cases = [_]struct { mod.AppOpens, []const u8 }{
         .{ .nothing, "\nExec=hello\n" },
         .{ .file, "\nExec=hello %f\n" },
         .{ .files, "\nExec=hello %F\n" },
@@ -744,26 +627,6 @@ test "desktopText gives Exec the field code of what the app opens" {
     try std.testing.expect(std.mem.find(u8, text, "\nExec=\"Zig App\" %f\n") != null);
 }
 
-test "linuxName takes linux_name as given, else name in lowercase with hyphens" {
-    const allocator = std.testing.allocator;
-    const cases = [_]struct { []const u8, []const u8, []const u8 }{
-        .{ "Hello", "", "hello" },
-        .{ "Zig App", "", "zig-app" },
-        .{ "Zig  App\t2", "", "zig--app-2" },
-        .{ "Café Noir", "", "café-noir" },
-        .{ "Zig App", "ZigApp", "ZigApp" },
-    };
-    for (cases) |case| {
-        var bundle = TestApp.bundle();
-        bundle.name = case[0];
-        bundle.linux_name = case[1];
-        const file_name = try bundle.linuxName(allocator);
-        defer allocator.free(file_name);
-        try std.testing.expectEqualStrings(case[2], file_name);
-        try std.testing.expectEqual(null, try App.problem(allocator, bundle));
-    }
-}
-
 test "the Linux name names the files and the window class, name what people see" {
     const allocator = std.testing.allocator;
     var bundle = TestApp.bundle();
@@ -778,18 +641,6 @@ test "the Linux name names the files and the window class, name what people see"
     const message = (try App.problem(allocator, bundle)).?;
     defer allocator.free(message);
     try std.testing.expect(std.mem.find(u8, message, "linux_name \"a/b\"") != null);
-}
-
-test "the desktop entry's and icon's paths take the Linux name" {
-    const allocator = std.testing.allocator;
-    var bundle = TestApp.bundle();
-    bundle.name = "Zig App";
-    const desktop = try bundle.linuxDesktopPath(allocator);
-    defer allocator.free(desktop);
-    try std.testing.expectEqualStrings("share/applications/zig-app.desktop", desktop);
-    const icon = try bundle.linuxIconPath(allocator);
-    defer allocator.free(icon);
-    try std.testing.expectEqualStrings("share/icons/hicolor/256x256/apps/zig-app.png", icon);
 }
 
 test "linuxPath puts the layout under linux_subdir" {

@@ -1,6 +1,6 @@
 const std = @import("std");
-const mod = @import("module.zig");
 const zigbuildx = @import("../module.zig");
+const mod = @import("module.zig");
 
 /// How `Ipa.add` signs the bundle: an identity's certificate and key from
 /// files, the provisioning profile it embeds, and the
@@ -22,6 +22,8 @@ pub const IpaSigning = struct {
     /// entitlements are signed in unless `entitlements` names others; null for none.
     profile: ?[]const u8 = null,
     /// An entitlements plist signed in instead of the profile's; null for the profile's, or none.
+    /// `$(AppIdentifierPrefix)`, `$(TeamIdentifier)` and `$(CFBundleIdentifier)` in it take the
+    /// team that signs (the store's, or the profile's) and `IpaOptions.identifier`; any other `$(…)` fails.
     entitlements: ?[]const u8 = null,
     /// A zigsecrets store (`.zsec`) to sign from instead of files: the App
     /// Store identity, and the profile of the store's app whose bundle ID is

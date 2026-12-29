@@ -202,7 +202,7 @@ const TestPrograms = struct {
         var writer = std.Io.Writer.fixed(&buffer);
         if (result) |_| unreachable else |err| try zigcodesign.AppError.describe(err, &writer);
         if (std.mem.find(u8, writer.buffered(), text) == null) {
-            std.debug.print("\"{s}\" is not in: {s}\n", .{ text, writer.buffered() });
+            log.warn("\"{s}\" is not in: {s}", .{ text, writer.buffered() });
             return error.TestExpectedText;
         }
         try std.testing.expectError(error.FileNotFound, self.tmp.dir.access(std.testing.io, "signed.exe", .{}));

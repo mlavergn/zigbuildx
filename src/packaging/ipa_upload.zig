@@ -1,8 +1,8 @@
 const std = @import("std");
 const log = std.log.scoped(.zigbuildx_ipa_upload);
-const mod = @import("module.zig");
-const zigbuildx = @import("../module.zig");
 const builtin = @import("builtin");
+const zigbuildx = @import("../module.zig");
+const mod = @import("module.zig");
 
 /// An App Store Connect API key, as `altool` takes one.
 pub const IpaUploadKey = struct {

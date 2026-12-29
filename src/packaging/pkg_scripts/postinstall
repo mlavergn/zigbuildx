@@ -1,0 +1,4 @@
+#!/bin/bash
+
+# The installer runs this as root: new shells find the programs on PATH.
+echo "{location}/bin" > "/etc/paths.d/{name}"

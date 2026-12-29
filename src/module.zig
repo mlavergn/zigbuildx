@@ -10,14 +10,16 @@ pub const is_debug = builtin.mode == .debug;
 pub const core = @import("core/module.zig");
 /// Sibling and worktree dependencies, distribution builds and vendoring: `Deps`, `Sync`, `Stage`, `Vendor`, ….
 pub const deps = @import("deps/module.zig");
-/// Target platforms' SDKs and toolchains, the app laid out as each runs it, and the user's directories: `Xcode`, `Swift`, `App`, `Android`, `Platform`.
-pub const platform = @import("platform/module.zig");
 /// Zig's generated documentation, extended and served: `Docs`, `DocsServer`.
 pub const docs = @import("docs/module.zig");
-/// Installable packages of what the build makes: `Package`, `Deb`, `Rpm`, `Dmg`.
-pub const packaging = @import("packaging/module.zig");
 /// Where a product installs for one user, per OS and install type: `Install`, `InstallLayout`, `InstallPath`.
 pub const install = @import("install/module.zig");
+/// Installable packages of what the build makes: `Package`, `Deb`, `Rpm`, `Dmg`.
+pub const packaging = @import("packaging/module.zig");
+/// Target platforms' SDKs and toolchains, the app laid out as each runs it, and the user's directories: `Xcode`, `Swift`, `App`, `Android`, `Platform`.
+pub const platform = @import("platform/module.zig");
+/// The signing tool's commands, which alone need zigcodesign: `IpaSign`, `AuthenticodeSign`, `DeveloperIdSign`, `PkgSign`.
+pub const signing = @import("signing/module.zig");
 /// Fixtures for the tests: `TestTree`, `ZipBuilder`.
 pub const testing = @import("testing/module.zig");
 /// The host tool's command dispatch.

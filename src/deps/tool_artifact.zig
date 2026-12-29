@@ -16,7 +16,7 @@ pub const ToolArtifact = struct {
 
     /// The executable's name, and the artifact name `build.zig` installs it under.
     pub const name = "zigbuildx";
-    /// The signing tool's name and artifact name: the `ipa`, `authenticode` and `developer-id` commands with zigcodesign linked in.
+    /// The signing tool's name and artifact name: the `ipa`, `authenticode`, `developer-id` and `pkg` commands with zigcodesign linked in.
     pub const signing_name = "zigbuildx-signing";
     /// The signing tool's command that signs a copy of itself with the hardened runtime.
     pub const harden_command = "harden";
