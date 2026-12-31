@@ -12,7 +12,7 @@
 
 .DEFAULT_GOAL := all
 
-.PHONY: all validate build test signing cross vendor tag clean
+.PHONY: all validate build test signing device cross vendor tag clean
 
 # ---------------------------------------------
 # Configuration
@@ -58,6 +58,12 @@ test:
 # Not part of validate: the rest of zigbuildx builds and tests without them.
 signing:
 	$(ZIG) build test-signing -Dsigning-checkouts="$$(cd .. && pwd)" --summary all
+
+# Test the device tool, which links zigcoredevice from the checkout beside this one. No device is touched.
+#
+# Not part of validate, as signing is not.
+device:
+	$(ZIG) build test-device -Ddevice-checkouts="$$(cd .. && pwd)" --summary all
 
 # Compile the suite and the host tool for CROSS_TARGETS, without running them.
 #

@@ -137,6 +137,10 @@ pub const IpaRun = struct {
         if (request.sign and signing == null) {
             return Self.fail("this tool was built without zigcodesign, so it cannot sign", .{});
         }
+        const platform = request.platform.?;
+        if (platform.problem()) |message| {
+            return Self.fail("{s}", .{message});
+        }
         // Before anything is built: an upload asked for and refused late would have cost a signature.
         if (request.sign or request.upload) {
             if (Self.signingProblem(request)) |message| {
@@ -144,7 +148,6 @@ pub const IpaRun = struct {
             }
         }
         const cwd = std.Io.Dir.cwd();
-        const platform = request.platform.?;
         const app = try std.Io.Dir.path.join(allocator, &.{ request.out, try allocator.print("{s}.app", .{request.name}) });
         const work = try std.Io.Dir.path.join(allocator, &.{ request.out, ".ipa-work" });
         try cwd.deleteTree(io, app);
@@ -356,9 +359,7 @@ pub const IpaRun = struct {
             \\    <key>DTXcodeBuild</key><string>{[xcode_build]s}</string>
             \\    <key>MinimumOSVersion</key><string>{[min]s}</string>
             \\    <key>UIDeviceFamily</key><array>{[families]s}</array>
-            \\    <key>UILaunchScreen</key><dict/>
-            \\    <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
-            \\{[extra]s}</dict>
+            \\{[platform_keys]s}{[extra]s}</dict>
             \\</plist>
             \\
         , .{
@@ -376,6 +377,7 @@ pub const IpaRun = struct {
             .xcode_build = toolchain.xcode_build,
             .min = request.min,
             .families = platform.deviceFamilies(),
+            .platform_keys = platform.plistKeys(),
             .extra = try zigbuildx.platform.App.lineTerminated(allocator, extra),
         });
     }
@@ -644,7 +646,7 @@ test "parse reads every option and refuses an unknown one or a missing one" {
     try std.testing.expect(std.mem.find(u8, IpaRun.signingProblem(checked).?, "both --certificate and --key") != null);
     try std.testing.expectError(error.InvalidArguments, IpaRun.parse(allocator, &.{ "ipa", "out", "--colour=red" }));
     try std.testing.expectError(error.InvalidArguments, IpaRun.parse(allocator, &.{ "ipa", "out", "--name=Hello" }));
-    try std.testing.expectError(error.InvalidArguments, IpaRun.parse(allocator, &.{ "ipa", "out", "--name=Hello", "--identifier=a.b", "--version=1", "--build=1", "--platform=watchos", "--min=1.0", "--exe=x" }));
+    try std.testing.expectError(error.InvalidArguments, IpaRun.parse(allocator, &.{ "ipa", "out", "--name=Hello", "--identifier=a.b", "--version=1", "--build=1", "--platform=xros", "--min=1.0", "--exe=x" }));
 }
 
 test "xcodeVersions writes DTXcode as Xcode does" {
@@ -681,10 +683,18 @@ test "plistText writes Xcode's keys, the platform's, and the extra lines inside 
         "<key>DTXcode</key><string>2700</string>",
         "<key>MinimumOSVersion</key><string>26.0</string>",
         "<key>UIDeviceFamily</key><array><integer>3</integer></array>",
+        "<key>UILaunchScreen</key><dict/>\n    <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>\n    <key>NSAppTransportSecurity",
     }) |line| {
         try std.testing.expect(std.mem.find(u8, text, line) != null);
     }
     try std.testing.expect(std.mem.endsWith(u8, text, "    <key>NSAppTransportSecurity</key><dict/>\n</dict>\n</plist>\n"));
+
+    // A watch's app says it is one of its own, and has no launch screen.
+    var watch = request;
+    watch.platform = .watchsimulator;
+    const watch_text = try IpaRun.plistText(allocator, watch, TestToolchain.init(), "");
+    try std.testing.expect(std.mem.endsWith(u8, watch_text, "<array><integer>4</integer></array>\n    <key>WKApplication</key><true/>\n    <key>WKWatchOnly</key><true/>\n</dict>\n</plist>\n"));
+    try std.testing.expect(std.mem.find(u8, watch_text, "UILaunchScreen") == null);
 }
 
 test "profileCovers matches the app's identifier, or a wildcard, for the profile's team" {

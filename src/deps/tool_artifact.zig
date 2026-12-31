@@ -21,7 +21,11 @@ pub const ToolArtifact = struct {
     /// The signing tool's command that signs a copy of itself with the hardened runtime.
     pub const harden_command = "harden";
     /// The option of zigbuildx's own `build.zig` naming the folder zigcodesign's checkouts are in, which declares the signing tool.
-    pub const checkouts_option = "signing-checkouts";
+    pub const signing_checkouts_option = "signing-checkouts";
+    /// The device tool's name and artifact name: the `install` command with zigcoredevice linked in.
+    pub const device_name = "zigbuildx-device";
+    /// The option of zigbuildx's own `build.zig` naming the folder zigcoredevice's checkout is in, which declares the device tool.
+    pub const device_checkouts_option = "device-checkouts";
 
     /// Returns the host tool of the zigbuildx package this code belongs to, whatever the consumer named it.
     ///
@@ -53,6 +57,15 @@ pub const ToolArtifact = struct {
         const run = std.Build.Step.Run.create(b, Self.signing_name);
         run.addFileArg2(hardened, .{});
         return run;
+    }
+
+    /// Runs the device tool of the zigbuildx package this code belongs to, with zigcoredevice linked in.
+    ///
+    /// - `b`: The build graph of a package that depends on zigbuildx.
+    /// - `checkouts`: The folder zigcoredevice is checked out in, absolute.
+    /// - Returns: The step, with no arguments yet; panics as `add` does.
+    pub fn addDevice(b: *std.Build, checkouts: []const u8) *std.Build.Step.Run {
+        return b.addRunArtifact(Self.artifact(b, Self.device_name, .{ .@"device-checkouts" = checkouts }));
     }
 
     /// Names this zigbuildx among the root package's own dependencies.

@@ -18,13 +18,17 @@ pub const DeveloperIdFile = @import("developer_id_file.zig").DeveloperIdFile;
 pub const DeveloperIdProgram = @import("developer_id_program.zig").DeveloperIdProgram;
 /// What the signing tool's `developer-id` command line asks for.
 pub const DeveloperIdRequest = @import("developer_id_request.zig").DeveloperIdRequest;
+/// Installs an `.ipa` on an iPhone, iPad or Apple TV.
+pub const DeviceInstall = @import("device_install.zig").DeviceInstall;
+/// What `DeviceInstall.add` installs, and where.
+pub const DeviceInstallOptions = @import("device_install.zig").DeviceInstallOptions;
 /// Writes a plain macOS disk image of an `.app`.
 pub const Dmg = @import("dmg.zig").Dmg;
 /// An entitlements file whose variables stand for the team and the app.
 pub const EntitlementsTemplate = @import("entitlements_template.zig").EntitlementsTemplate;
 /// A variable an entitlements file may name.
 pub const EntitlementsVariable = @import("entitlements_template.zig").EntitlementsVariable;
-/// Builds an iOS or tvOS app and, signed for a device, its `.ipa`.
+/// Builds an iOS, tvOS or watchOS Simulator app and, signed for an iOS or tvOS device, its `.ipa`.
 pub const Ipa = @import("ipa.zig").Ipa;
 /// What `Ipa.add` builds.
 pub const IpaOptions = @import("ipa.zig").IpaOptions;
@@ -32,7 +36,7 @@ pub const IpaOptions = @import("ipa.zig").IpaOptions;
 pub const IpaOutput = @import("ipa.zig").IpaOutput;
 /// How `Ipa.add` signs the bundle.
 pub const IpaSigning = @import("ipa.zig").IpaSigning;
-/// An iOS or tvOS platform, device or Simulator, and its names.
+/// An iOS, tvOS or watchOS platform, device or Simulator, and its names.
 pub const IpaPlatform = @import("ipa_platform.zig").IpaPlatform;
 /// The host tool's `ipa` command.
 pub const IpaRun = @import("ipa_run.zig").IpaRun;
@@ -74,8 +78,12 @@ pub const PkgLayout = @import("pkg_layout.zig").PkgLayout;
 pub const Pkgbuild = @import("pkgbuild.zig").Pkgbuild;
 /// Writes an RPM binary package in process.
 pub const Rpm = @import("rpm.zig").Rpm;
-/// Finds zigcodesign's source beside the package, and makes the module the signing tool links.
-pub const SigningCheckouts = @import("signing_checkouts.zig").SigningCheckouts;
+/// Runs the signing tool, and makes the module it links from zigcodesign's source beside the package.
+pub const Signing = @import("signing.zig").Signing;
+/// Runs an app in Apple's Simulator.
+pub const Simulator = @import("simulator.zig").Simulator;
+/// What `Simulator.addRun` launches.
+pub const SimulatorOptions = @import("simulator.zig").SimulatorOptions;
 
 // -----------------------------------------------------------------------------
 // Unit Tests

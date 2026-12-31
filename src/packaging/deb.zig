@@ -1,4 +1,5 @@
 const std = @import("std");
+const zigbuildx = @import("../module.zig");
 const mod = @import("module.zig");
 
 /// Writes a Debian binary package in process, with no `dpkg-deb`.
@@ -175,15 +176,6 @@ pub const Deb = struct {
 // -----------------------------------------------------------------------------
 // Unit Tests
 
-/// An `ar` archive's members, as `TestDeb.members` reads them.
-const ArMembers = struct {
-    const Self = @This();
-    /// Their names, in order.
-    names: [][]const u8,
-    /// Their contents, in the same order.
-    datas: [][]const u8,
-};
-
 /// Reads a `.deb` back.
 const TestDeb = struct {
     const Self = @This();
@@ -193,7 +185,7 @@ const TestDeb = struct {
     /// - `allocator`: Allocator for the lists.
     /// - `bytes`: The archive.
     /// - Returns: The names and contents, in order; `error.InvalidArchive` when it is not one.
-    fn members(allocator: std.mem.Allocator, bytes: []const u8) !ArMembers {
+    fn members(allocator: std.mem.Allocator, bytes: []const u8) !zigbuildx.testing.TestArMembers {
         if (!std.mem.startsWith(u8, bytes, Deb.ar_magic)) {
             return error.InvalidArchive;
         }
@@ -210,7 +202,7 @@ const TestDeb = struct {
             try datas.append(allocator, bytes[at + 60 ..][0..size]);
             at += 60 + size + size % 2;
         }
-        return ArMembers{ .names = names.items, .datas = datas.items };
+        return zigbuildx.testing.TestArMembers{ .names = names.items, .datas = datas.items };
     }
 
     /// Lists a `.tar.gz`'s entries as `<name> <mode octal>` lines, each file followed by its contents.

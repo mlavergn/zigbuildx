@@ -33,7 +33,9 @@ It covers three jobs:
 | `Package` | Builds installable packages from `package.zon` and the build's artifacts: a `.deb` and an `.rpm` for Linux, a `.dmg` for macOS |
 | `Platform` | Hands the program `package.zon`'s name and version and the directories it keeps its files in (`~/.local/bin`, `~/.config/<name>`, `~/.cache/<name>`), as constants and as functions that fill in the home where it runs |
 | `Install` | Says where each of a project's products installs for one user on the target's OS (an application, a binary, a login program, a daemon), from `package.zon`, and hands the program the code that finishes the path where it runs; `UserInstall` installs one there for the user running the build |
-| `Ipa` | Builds an iOS or tvOS app as Xcode would lay it out, signs it with zigcodesign, packs its `.ipa`, and can upload it to TestFlight |
+| `Ipa` | Builds an iOS or tvOS app as Xcode would lay it out, signs it with zigcodesign, packs its `.ipa`, and can upload it to TestFlight; and a watchOS app for the Simulator |
+| `Simulator` | Installs and launches an iOS, tvOS or watchOS app in Apple's Simulator, as a build step |
+| `DeviceInstall` | Installs an `.ipa` on an iPhone, iPad or Apple TV paired with your Mac, as a build step, and can launch it |
 | `Authenticode` | Signs Windows programs with Azure Artifact Signing, from a Mac, once you approve by Touch ID |
 | `DeveloperId` | Signs macOS programs (plain executables) with a Developer ID Application certificate |
 | `Pkg` | Builds a signed macOS installer (`.pkg`) that installs command line programs under `/usr/local` and puts them on `PATH` |
@@ -72,13 +74,18 @@ It covers three jobs:
   - `App`: nothing; a macOS bundle builds on any host.
   - `Package`: nothing for `.deb` and `.rpm`, which build on any host; a
     macOS host for a `.dmg`.
-  - `Ipa`: a Mac with Xcode and the iOS or tvOS SDK. To sign,
+  - `Ipa`: a Mac with Xcode and the iOS, tvOS or watchOS SDK. To sign,
     the zigcodesign, zigcrypto, zigsecrets and zigstorage checkouts beside
     your package (`../zigcodesign`), zigcodesign and zigsecrets from
     2026-12-27 or later; a build that does not sign needs none.
     Building the executable itself needs a Zig 0.17.1 patched for those
     platforms (`0.17.1+1`), as stock 0.17.1 does not compile them.
-  - `Authenticode`: a Mac, the same four checkouts, an [Azure Artifact
+  - `Simulator`: a Mac with Xcode and the platform's Simulator runtime (Xcode >
+    Settings > Components).
+  - `DeviceInstall`: a Mac with Xcode, a paired device with Developer Mode on,
+    and the zigcoredevice checkout beside your package (`../zigcoredevice`),
+    1.0.0 or later; a build that installs on no device needs none.
+  - `Authenticode`: a Mac, the four checkouts `Ipa` signs with, an [Azure Artifact
     Signing](https://learn.microsoft.com/azure/artifact-signing/) account, and
     network access while it signs.
   - `DeveloperId`: a Mac, the same four checkouts, a Developer ID Application
@@ -104,6 +111,8 @@ To work on zigbuildx itself:
 git clone git@github.com:mlavergn/zigbuildx.git
 cd zigbuildx
 make validate   # the gate: format, lint, build, test, cross-compile
+make signing    # the signing tool's tests, with zigcodesign's checkouts beside this one
+make device     # the device tool's tests, with ../zigcoredevice; they touch no device
 make vendor     # the end-to-end check of zig build vendor (about a minute), before a release
 ```
 
@@ -130,8 +139,8 @@ make vendor     # the end-to-end check of zig build vendor (about a minute), bef
     .dependencies = .{
         // zigbuildx itself, written by `zig fetch --save` or `zig build zigbuildx-pin`
         .zigbuildx = .{
-            .url = "git+https://github.com/mlavergn/zigbuildx?ref=v7.4.0#<commit>",
-            .hash = "zigbuildx-7.4.0-<hash>",
+            .url = "git+https://github.com/mlavergn/zigbuildx?ref=v9.0.0#<commit>",
+            .hash = "zigbuildx-9.0.0-<hash>",
         },
         // A sibling checkout, cloned when ../mylib is missing
         .mylib = .{ .path = "../mylib", .clone = "git@github.com:org/mylib.git" },
@@ -496,9 +505,49 @@ const out = zigbuildx.Ipa.add(b, .{
         .profile = "../secrets/Hello.mobileprovision", // embedded; its entitlements are signed in
     },
 });
-// out.app is the signed .app (devicectl installs it); out.ipa is the .ipa, null unless signed for a device.
+// out.app is the signed .app; out.ipa is the .ipa, null unless signed for a device.
 ```
 
+- **In the Simulator:** `zigbuildx.Simulator.addRun(b, .{ .app = out.app,
+  .identifier = "com.example.hello", .target = target })` is a step that
+  installs and launches the app: in the platform's booted device (of
+  several, the first of the newest runtime), else in the
+  first of its newest runtime, which it boots, shown in Xcode's Device Hub (or
+  the Simulator app, in an Xcode without it). A copy already running is
+  stopped first. Any target but a Simulator's fails the step.
+- **On a device:** `DeviceInstall.add` is a step that installs `out.ipa` on
+  a paired iPhone, iPad or Apple TV, over USB or Wi-Fi:
+
+  ```zig
+  const device = b.option([]const u8, "device", "The device to install on") orelse "";
+  b.step("device", "Install and launch on a device").dependOn(zigbuildx.DeviceInstall.add(b, .{
+      .ipa = out.ipa,
+      .target = target,
+      .device = device, // a name, UDID, ECID, serial number or CoreDevice identifier
+      .launch = true, // default: install only
+  }));
+  ```
+
+  - **Which device:** with `.device` empty, the only iOS (or tvOS) device in
+    reach. With several, the step fails and lists them, never choosing one.
+  - **Signing:** the device takes an app signed for it: a development or ad hoc
+    profile that lists it, or an enterprise one. From a store, that is
+    `.development = true`; the App Store identity's `.ipa` is refused by the
+    device.
+  - **An app already there** is upgraded and keeps its data. `.launch` ends a
+    copy that is running and starts the new one.
+  - **A locked device** is waited for, up to 30 seconds. An install or a launch
+    that takes over 10 minutes is stopped, and fails the step.
+  - **zigcoredevice is linked in,** from `../zigcoredevice`, as zigcodesign is
+    for signing: whatever that checkout holds, compiled only by a build that
+    runs the step, with nothing to add to your `build.zig.zon`. While it is
+    missing, that step alone fails, naming it.
+  - **Refused:** a Simulator, watchOS or other target, and a build that makes
+    no `.ipa` (`out.ipa` is null).
+- **watchOS, for the Simulator only:** `-Dtarget=aarch64-watchos.26.0-simulator`
+  makes an app of the watch's own (`WKWatchOnly`), with no iPhone app beside
+  it. Only `swiftc` links SwiftUI, so there `.exe` is your Zig as a library
+  and `.linked` the executable `swiftc` made of it.
 - **Signing:** with `.certificate` and `.key` (or one PEM holding both, named
   for each) the app is signed for a device. Without them (`.signing = .{}`) it is signed ad hoc, as a
   Simulator runs it, with `.entitlements` naming any entitlements (an app
@@ -552,7 +601,8 @@ const out = zigbuildx.Ipa.add(b, .{
 - **Every build** rebuilds and re-signs the app, so an edited asset catalog
   or a new Xcode is always picked up.
 - **Refused** when the app is built: a bad name, identifier, version or
-  build number; a target that is not iOS or tvOS, or states no minimum; a
+  build number; a target that is not iOS, tvOS or a watchOS Simulator, or
+  states no minimum; a library as `.exe` without `.linked`; a
   Simulator build given an identity, a profile without one, or half an
   identity; `.store` with a certificate, key or profile, or without
   `.entitlements`, or `.development` without `.store`; `.upload` without

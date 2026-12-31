@@ -9,7 +9,7 @@
 pub const AuthenticodeSign = @import("authenticode_sign.zig").AuthenticodeSign;
 /// Signs macOS programs with a Developer ID: the `developer-id` command.
 pub const DeveloperIdSign = @import("developer_id_sign.zig").DeveloperIdSign;
-/// Signs an iOS or tvOS app: what the `ipa` command signs with.
+/// Signs an iOS, tvOS or watchOS Simulator app: what the `ipa` command signs with.
 pub const IpaSign = @import("ipa_sign.zig").IpaSign;
 /// Builds a signed `.pkg`: the `pkg` command.
 pub const PkgSign = @import("pkg_sign.zig").PkgSign;

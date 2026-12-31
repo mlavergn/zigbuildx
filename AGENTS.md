@@ -22,12 +22,14 @@ imported from other projects' `build.zig` instead of copied into each one.
   runners on macOS, Linux and Windows. Host-specific behaviour is a runtime
   branch on `b.graph.host`, so a Windows-only mistake compiles on macOS;
   `make cross` catches it.
-- **No dependencies but zigcodesign, for signing.** `build.zig.zon`
-  `.dependencies` stays empty. `Ipa`, `Authenticode`, `DeveloperId` and `Pkg` link zigcodesign's module into a
-  second host tool from its checkout beside the consumer
-  (`SigningCheckouts`), only in a build that signs; every other build
-  compiles and needs none of it (decided 2026-12-25, the owner's call: a
-  linked module, never a program that is run).
+- **No dependencies but zigcodesign, for signing, and zigcoredevice, for
+  installing on a device.** `build.zig.zon` `.dependencies` stays empty. `Ipa`,
+  `Authenticode`, `DeveloperId` and `Pkg` link zigcodesign's module into a
+  second host tool from its checkout beside the consumer (`Signing`),
+  only in a build that signs; every other build compiles and needs none of it
+  (decided 2026-12-25, the owner's call: a linked module, never a program that
+  is run). `DeviceInstall` links zigcoredevice's into a third the same way
+  (`Checkouts`), never from `build.zig.zon` (2026-12-31, the owner's call).
 - **Unsigned output, four signed outputs, no releases.** `App` makes the app,
   laid out as its platform runs it (a `.app`, a desktop entry); `Package`
   wraps what the build makes in an unsigned `.deb`, `.rpm` or `.dmg`.
@@ -68,8 +70,14 @@ imported from other projects' `build.zig` instead of copied into each one.
   -Dsigning-checkouts=<their folder>`. Not part of `test` or `validate`,
   which run without them; run it after changing `Ipa`, `IpaRun`, `IpaSign`,
   `Authenticode`, `AuthenticodeSign`, `DeveloperId`, `DeveloperIdSign`, `Pkg`,
-  `PkgSign`, `Pkgbuild` or `SigningCheckouts`, or when zigcodesign's API or a checkout's
+  `PkgSign`, `Pkgbuild`, `Signing` or `Checkouts`, or when zigcodesign's API or a checkout's
   `build.zig` changes.
+- `make device`: the device tool's tests (`src/device/`), over zigcoredevice's
+  recorded `devicectl` output, so no device is touched; they need
+  `../zigcoredevice`: `zig build test-device -Ddevice-checkouts=<its parent>`.
+  Not part of `validate`. Run it after changing `DeviceInstall`,
+  `DeviceInstallRun`, `TimedRunner` or `Checkouts`, or when zigcoredevice's API
+  changes.
 - `make tag`: tags `v<.version>` and pushes it; `zigbuildx-pin` finds
   releases by that tag.
 - `make vendor`: the test "vendor end to end" in `src/deps/vendor.zig`, which
@@ -149,7 +157,23 @@ zig fetch --save=zigbuildx ../zigbuildx   # from the scratch package
   an asset catalog (a color set will do) and a relative `entitlements` path,
   and run `zig build` from a subdirectory: `Assets.car` appears, and an
   edit to the catalog rebuilds it. A real profile and Apple identity are the
-  consumer's to try.
+  consumer's to try. For `aarch64-watchos.26.0-simulator`, `.linked` is a
+  SwiftUI executable `swiftc` made of `exe`'s library: `plutil -p` shows
+  `WKApplication`, `WKWatchOnly` and a `UIDeviceFamily` of 4, and
+  `aarch64-watchos.26.0` fails with its message.
+- **`Simulator`:** `Ipa`'s scratch consumer for a Simulator target, with a step
+  over `Simulator.addRun`: with no device of the platform booted it boots one
+  of the newest runtime, with one booted it uses that, and a second run stops
+  the app and shows the new copy (on tvOS, not its Home screen). A device
+  target, a macOS target and a platform whose runtime Xcode lacks each fail
+  with their message. With several booted it takes the newest runtime's first.
+- **`DeviceInstall`:** `Ipa`'s scratch consumer for `aarch64-ios.26.0`, with a
+  step over it, first with no checkout beside it (the step names it, and plain
+  `zig build` passes), then a symlink. A `.device` no device has fails with
+  `devicectl`'s message and touches nothing; so does an empty one with several
+  devices in reach, which are listed. A Simulator, watchOS or macOS target and
+  a null `.ipa` each fail with their message. Installing for real changes
+  someone's device: ask its owner first, and never use an app it already has.
 - **`Authenticode`:** a scratch consumer beside symlinks to the checkouts, with
   two trivial programs for `-Dtarget=x86_64-windows` (then `aarch64`), a path
   with a space, and a throwaway store. `zig build --verbose` shows the
@@ -205,12 +229,15 @@ build.zig              the public surface: re-exports Deps, Git, Xcode, Swift,
                        Platform, Package, PackageOptions, PackageFile, PackageLibrary,
                        PackageInfo, PackageProduct, Install, InstallOptions,
                        InstallType, UserInstall, UserInstallOptions, Ipa, IpaOptions, IpaSigning, IpaOutput,
+                       Simulator, SimulatorOptions, DeviceInstall, DeviceInstallOptions,
                        Authenticode, AuthenticodeOptions, DeveloperId, DeveloperIdOptions,
                        DeveloperIdProgram, Pkg, PkgOptions and Docs;
-                       installs the host tool (and, with `-Dsigning-checkouts`, the signing tool)
+                       installs the host tool (and, with `-Dsigning-checkouts`, the signing tool;
+                       with `-Ddevice-checkouts`, the device tool)
 src/module.zig         the barrel the tests compile: each folder as a namespace
 src/tool.zig           Tool: the host tool's main and command dispatch
 src/signing_tool.zig   the signing tool's main: `ipa`, `authenticode`, `developer-id` and `pkg` with zigcodesign linked in (not in the barrel)
+src/device_tool.zig    the device tool's main: `install` with zigcoredevice linked in (not in the barrel)
 src/deps/              dependencies, distribution builds and vendoring
   deps.zig             Deps: the entry points (clone, sync, update, pin, restore)
   sync.zig             Sync: one run over the manifests, siblings and worktrees
@@ -253,9 +280,13 @@ src/packaging/         installable packages of what the build makes
   deb.zig              Deb: a `.deb`, in process
   rpm.zig              Rpm: an `.rpm`, in process
   dmg.zig              Dmg: a `.dmg` of an `.app`, by `ditto` and `hdiutil`
-  ipa.zig              Ipa: `Ipa.add`, an iOS or tvOS app and its `.ipa`
+  ipa.zig              Ipa: `Ipa.add`, an iOS, tvOS or watchOS Simulator app and an `.ipa`
                        (IpaOptions, IpaSigning, IpaOutput beside it)
-  ipa_platform.zig     IpaPlatform: iphoneos/…/appletvsimulator and their names
+  ipa_platform.zig     IpaPlatform: iphoneos/…/watchsimulator and their names
+  simulator.zig        Simulator: `Simulator.addRun`, an app launched by `simctl`
+                       (SimulatorOptions beside it)
+  device_install.zig   DeviceInstall: `DeviceInstall.add`, an `.ipa` onto a paired device
+                       (DeviceInstallOptions beside it)
   ipa_run.zig          IpaRun: the host tool's `ipa` command, by Apple's tools
                        and the signer it is given
   ipa_signer.zig       IpaSigner: that signer's functions, as `IpaRun` calls them
@@ -275,8 +306,8 @@ src/packaging/         installable packages of what the build makes
   pkg_layout.zig       PkgLayout: where a `.pkg` installs, and its scripts filled in
   pkg_scripts/         those scripts: `preinstall`, `postinstall`, `uninstall.sh`
   pkgbuild.zig         Pkgbuild: an unsigned `.pkg` by Apple's `pkgbuild`, and `pkgutil`'s check
-  signing_checkouts.zig SigningCheckouts: finds zigcodesign's checkouts and makes
-                       the module the signing tool links
+  signing.zig          Signing: runs the signing tool, and makes the module it links from
+                       zigcodesign's checkouts
 src/signing/           the signing tool's commands, over zigcodesign's module: used
                        by `signing_tool.zig` alone
   ipa_sign.zig         IpaSign: the IpaSigner `IpaRun` signs and uploads with
@@ -285,6 +316,10 @@ src/signing/           the signing tool's commands, over zigcodesign's module: u
   pkg_sign.zig         PkgSign: the `pkg` command
   test_mac_place.zig   TestMacPlace: a macOS program and throwaway identities, for the
                        tests of `developer-id` and `pkg`
+src/device/            the device tool's command and its `devicectl` runner, over
+                       zigcoredevice's module: used by `device_tool.zig` alone
+  device_install_run.zig DeviceInstallRun: the `install` command
+  timed_runner.zig     TimedRunner: runs `devicectl` for zigcoredevice within a time limit
 src/install/           where a product installs for one user
   install.zig          Install: `Install.resolve`, a product's directory for the target
   install_options.zig  InstallOptions: what `Install` and `InstallLookup` look up
@@ -303,6 +338,8 @@ src/docs/
   docs.zig             Docs: autodoc with private declarations, and `addServe`
   docs_server.zig      DocsServer: the host tool's `docs-serve`, a loopback static server
 src/core/              generic helpers (see *Generic helpers stay generic*)
+  checkouts.zig        Checkouts: packages checked out beside the consumer, whose modules
+                       a host tool links
   git.zig              Git: one thin wrapper per git command
   file.zig             File: file-system primitives the others share
   process.zig          Process: runs a program the host tool hands work to
@@ -310,7 +347,11 @@ src/core/              generic helpers (see *Generic helpers stay generic*)
   secret_file.zig      SecretFile: a secret another program reads from a file, removed
                        however the process ends
 src/testing/
+  test_ar_members.zig  TestArMembers: an `ar` archive's members, for `Deb`'s tests
+  test_fetched.zig     TestFetched: a package table entry on disk, for `PackageTable`'s
+  test_outcome.zig     TestOutcome: what a child process did, for `Vendor`'s end-to-end test
   test_tree.zig        TestTree: git repositories and a consumer, for the tests
+  test_unfetched.zig   TestUnfetched: a package table entry not fetched yet, for `PackageTable`'s
   zip_builder.zig      ZipBuilder: in-memory zips for the tests
 ```
 
@@ -328,12 +369,12 @@ barrel under the package's name (`const zigbuildx = @import("../module.zig");`)
 and spells the path down from it (`zigbuildx.core.Git` from `deps/`), never
 another folder's barrel, a sibling file, or a folder through `mod`.
 `src/module.zig` holds the namespaces (`core`, `deps`, `platform`,
-`packaging`, `signing`, `install`, `docs`, `testing`), so each type is
+`packaging`, `signing`, `device`, `install`, `docs`, `testing`), so each type is
 documented once, in its own folder's barrel, and `refAllDecls` on each but
-`signing`, so its tests run. The
+`signing` and `device`, so its tests run. The
 flat public API B.4.b puts in the root is `build.zig`'s re-exports, as a
-consumer imports `build.zig`, never `src/module.zig`. `tool.zig` and
-`signing_tool.zig` stay in `src/`: each is a program's root, and Zig refuses
+consumer imports `build.zig`, never `src/module.zig`. `tool.zig`,
+`signing_tool.zig` and `device_tool.zig` stay in `src/`: each is a program's root, and Zig refuses
 an import above a module root's directory; there `mod` is the root barrel. A
 new folder gets a barrel, an entry here, and a namespace and a `refAllDecls`
 in `src/module.zig`.
@@ -350,7 +391,7 @@ additions to ZIGSTYLE:
 - **A scoped logger only in files that log, and `std` only in files that
   use it**: `zlint` flags an unused import.
 - **Imports are in `zlint`'s `sort-imports` order**, not B.2.b's: `std`, the
-  scoped logger, other modules (`builtin`, `zigcodesign`), then files by path,
+  scoped logger, other modules (`builtin`, `zigcodesign`, `zigcoredevice`), then files by path,
   so `../module.zig` comes before `module.zig`. Barrels sort their re-exports
   the same way; `zlint --fix` does it.
 - **An `init` that cannot fail returns `Self`**, not D.2.a's `!Self`: zlint's
@@ -379,9 +420,9 @@ additions to ZIGSTYLE:
   omitted only for plain `void` and `noreturn`; an error union states its
   errors there (`- Returns: IO errors.`). Why a line does something
   non-obvious, such as a Zig 0.17 workaround, is a `//` comment on that line.
-- **`src/signing/`'s barrel has no `refAllDecls`** (E.4.b), nor has
-  `src/module.zig` one for it: `signing_tool.zig`'s test block does (see *The
-  signing tool*). Its files are otherwise imported as any other's.
+- **`src/signing/`'s and `src/device/`'s barrels have no `refAllDecls`**
+  (E.4.b), nor has `src/module.zig` one for them: `signing_tool.zig`'s and
+  `device_tool.zig`'s test blocks do (see *The signing tool*). Its files are otherwise imported as any other's.
 - **zigcodesign's types are spelled through its namespaces**
   (`zigcodesign.certificate.SigningCertificates`), against B.4.b's flat
   spelling, since its root re-exports none flat; its zigsecrets likewise, in
@@ -389,7 +430,8 @@ additions to ZIGSTYLE:
   through a local `const zigsecrets` (B.4.a), in tests too.
 - **Test helpers live on a `Test…` struct** (C.1.a, C.1.d) below the
   `// Unit Tests` divider (`TestVendor.extract`), never as free functions; one
-  that two files' tests share has a file of its own (`TestMacPlace`).
+  that two files' tests share has a file of its own (`TestMacPlace`). A type
+  that only holds data for a test (`TestArMembers`) goes in `src/testing/`.
   `TestLazyImport` alone nests its structs, against B.2.a: it copies the shape
   of the build runner's generated package table.
 - **`// SAFETY:`** above every `undefined` field, saying what populates it.
@@ -423,7 +465,7 @@ additions to ZIGSTYLE:
   `ToolArtifact.add(b)` finds this zigbuildx among the runner's packages by
   type identity (its `build.zig`'s `Deps` is this `Deps`), so a consumer may
   name the dependency anything.
-- **Generic helpers stay generic.** `Git`, `File`, `Process`, `RPath`
+- **Generic helpers stay generic.** `Checkouts`, `Git`, `File`, `Process`, `RPath`
   and `SecretFile` know nothing
   about manifests, stamps, archives or packages; `Deps`, `ZipArchive`,
   `App` and `Package` own the policy.
@@ -910,7 +952,10 @@ additions to ZIGSTYLE:
   `<out>/<name>.app` and, with `--ipa` (a device target signed with an
   identity), `<out>/<name>.ipa`. The platform (`IpaPlatform.of`) is the
   executable's target, and `MinimumOSVersion` its stated minimum
-  (`App.osVersionMin`), required. The tool, in order: copies the
+  (`App.osVersionMin`), required. `--exe=` is `IpaOptions.linked` when set,
+  else what `exe` emits: only `swiftc` links SwiftUI, so a watchOS app's `exe`
+  is a library, read for its target alone; without `linked`, a library is
+  refused, or it would be bundled as the executable. The tool, in order: copies the
   executable and each `--file` into a flat bundle (`ditto`, which keeps
   the executable bit); reads the versions (`xcrun --sdk <sdk>
   --show-sdk-version`/`--show-sdk-build-version`, `xcrun xcodebuild
@@ -918,8 +963,10 @@ additions to ZIGSTYLE:
   (`IpaRun.plistText`): the `CFBundle…` keys, `DTCompiler`,
   `DTPlatform{Build,Name,Version}`, `DTSDK{Build,Name}`, `DTXcode` (major,
   then one digit each for minor and patch: `16.4` → `1640`),
-  `DTXcodeBuild`, `BuildMachineOSBuild`, `UIDeviceFamily` (3, or 1 and 2),
-  `UILaunchScreen`, `UIRequiredDeviceCapabilities`, then `--plist-extra`
+  `DTXcodeBuild`, `BuildMachineOSBuild`, `UIDeviceFamily` (3, 4, or 1 and 2),
+  the platform's own (`IpaPlatform.plistKeys`: `UILaunchScreen` and
+  `UIRequiredDeviceCapabilities`, or a watch's `WKApplication` and
+  `WKWatchOnly`), then `--plist-extra`
   (a repeated key wins, being last); compiles the catalog (`actool
   --compile <app> --platform <sdk> --minimum-deployment-target --app-icon
   --target-device …`) and merges its partial plist (`PlistBuddy -c "Merge
@@ -970,6 +1017,8 @@ additions to ZIGSTYLE:
   or whose first part is the executable or one of `Ipa.reserved_names`
   (`Info.plist`, `embedded.mobileprovision`, `_CodeSignature`,
   `Assets.car`; case ignored, as a Mac's file system ignores it); a
+  watchOS device target (`IpaPlatform.problem`, which the tool checks too); a
+  library with no `linked`; a
   Simulator with an identity, a profile without one, half an identity,
   `store` with a certificate, key or profile or without entitlements,
   `development` without `store`, an upload without `store` or with
@@ -988,12 +1037,13 @@ additions to ZIGSTYLE:
   the plain tool and the unit tests compile the root barrel without one: naming
   `signing` there costs nothing, as Zig analyzes only what is used, but a use
   of one of its types, `refAllDecls` included, fails to compile. The plain tool
-  has no signer and refuses `--sign`. `SigningCheckouts` makes the modules (zigcodesign, and
+  has no signer and refuses `--sign`. `Signing` makes the modules (zigcodesign, and
   zigcrypto, zigsecrets, zigstorage, which it imports) from their roots at
   `<package>/../<name>/src/module.zig`, with the options, libc and frameworks
   each one's `build.zig` gives it: when one of those changes, change it here.
-  A missing checkout fails the step, naming it, and tracks the folder's
-  contents so a cached configure runs again once it is cloned. Why the
+  A missing checkout fails the step, naming it (`Checkouts.problem`, by
+  `Signing.addRun`). The folder's entries are tracked either way, so a cached
+  configure runs again once a checkout is cloned or removed. Why the
   checkouts and not `build.zig.zon`: Zig refuses a fetched package a `.path`
   outside itself (`dependency path outside project`), and its fetcher has no
   credentials for a private repository. So a build signs with whatever is
@@ -1034,7 +1084,8 @@ additions to ZIGSTYLE:
   answers in a form `std.http` refuses); verifies, then writes the copy. An
   output is written only once its signature checks out, and Zig drops a failed
   step's outputs. `Authenticode.problem` holds the build API's checks;
-  `SigningCheckouts.problem` names a missing checkout, for `Ipa` too. The
+  `Signing.addRun`, which `Ipa` and `DeveloperId` use too, names a missing
+  checkout. The
   account's name is checked again there and in zigcodesign, as it becomes part
   of a URL and of an entry's name.
 - **`DeveloperId` (`DeveloperId.add`):** `Authenticode`'s shape, for macOS: one
@@ -1115,6 +1166,49 @@ additions to ZIGSTYLE:
   `bundleProblem`, `bundleFileProblem`, `osVersionMin`, `xmlEscaped` and
   `lineTerminated` serve both bundles, hence public; the tool runner
   (`Process`) is shared with `Dmg`.
+- **`Simulator` (`Simulator.addRun`):** one `/bin/sh -c` run of
+  `Simulator.script`, not a host tool command, as it only strings `simctl`
+  calls together. Its arguments are the platform as `simctl list` heads its
+  devices (`IpaPlatform.osName`), the identifier and the bundle, passed as
+  `$1` to `$3`, never pasted into the script. In order: `awk` picks a booted
+  device under that heading (of several, the first of the last runtime listed
+  that has one), else the first of the last runtime listed, which is the
+  newest; `simctl bootstatus -b` boots it and waits; `open` brings up
+  the app that shows it, `DeviceHub.app` in the selected Xcode's
+  `Contents/Applications` when it is there (Xcode 27.3 has no Simulator.app),
+  else `open -a Simulator` on that device; a copy already running is terminated and given 2 seconds to leave
+  the screen, since tvOS's return to its Home screen can cover an app launched
+  at once; then `simctl install` and `launch`. The first that fails ends it. It has side effects, so it runs
+  every time. A target that is not a Simulator's fails the step. The unit tests
+  run the `awk` program over a list as `simctl` prints one, and the whole script
+  with shell functions in place of `xcrun` and `open`.
+- **`DeviceInstall` (`DeviceInstall.add`):** one run of the device tool
+  (`ToolArtifact.addDevice`): `zigbuildx-device install --platform=<sdk>
+  --device=<device> --ipa=<file arg> [--launch]`, with side effects, so it runs
+  every time. The tool, rooted at `src/device_tool.zig`, is declared by
+  zigbuildx's `build.zig` only when `device-checkouts` names the folder
+  zigcoredevice is in, a second instance of the zigbuildx dependency as the
+  signing tool's is, and for the same reason (see *The signing tool*).
+  zigcoredevice's library imports only std, so its module root is all
+  `DeviceInstall.addToolModule` needs; were it to import another package, add
+  that here. It is a tool of its own because installing must not need
+  zigcodesign, nor signing zigcoredevice, whose code would change the signing
+  tool's bytes and so have the keychain ask again. It holds no secret, so it is
+  neither hardened nor stripped. In order: a named device goes to `devicectl`
+  as it is, which reports one it does not know; with none, `Device.list` is
+  filtered to physical ones in reach (`supportsFiles`) of the app's platform
+  (`device_type` is `appleTV`, or it is iOS), and only a sole one is taken,
+  since an install on the wrong device is not undone by the next build; then
+  `AppService.install`, and with `--launch` `AppService.launch` of the bundle
+  ID the install reported, ending a running copy. Both wait out a locked device
+  (zigcoredevice's 30 s). `devicectl` sets itself no limit, so `TimedRunner`,
+  zigcoredevice's `Runner` here, stops a call at 10 minutes, and hands back a
+  failed run whose error output says so, which zigcoredevice reports as the
+  reason. `DeviceInstallRun.run` returns its failure as a message, for
+  `command` to log, so the tests play recorded answers to it through a
+  `FakeRunner`. `ipa` is optional so that a consumer passes `IpaOutput.ipa` as
+  it is, and a build that makes none fails only this step. Neither a
+  distribution build nor a vendored tree stages the checkout.
 - **`Android`:** the SDK from `ANDROID_HOME`, `ANDROID_SDK_ROOT` or Android
   Studio's default, the NDK from `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT` or
   the newest under the SDK. `configure` adds a libc file and 16 KB pages;
@@ -1180,7 +1274,14 @@ additions to ZIGSTYLE:
 - **rpm 6 refuses unsigned packages** (`%_pkgverify_level` is `all`):
   `rpm -i` fails with "no signature" unless given `--nosignature`, while
   `dnf install ./x.rpm` warns and installs. Signing stays a packager's.
-- **Compatibility:** 8.5.0 adds `package.zon`'s `mdns_service` and
+- **Compatibility:** 9.0.0 adds a watchOS Simulator target to `Ipa`,
+  `IpaOptions.linked` (the program `swiftc` made of `exe`'s library), and
+  `Simulator` and `SimulatorOptions`, and `DeviceInstall` and
+  `DeviceInstallOptions`, which need a zigcoredevice checkout of 1.0.0 or later
+  (0.4.0 has no `AppService`). A library as `exe` without
+  `linked`, once bundled as it was, is refused. Nothing else changes for an iOS
+  or tvOS app.
+  8.5.0 adds `package.zon`'s `mdns_service` and
   `mdns_service_migrate`, and the host tool's `ipa`, `package` and
   `install-user` commands log as `zigbuildx_ipa_run`, `zigbuildx_package_run`
   and `zigbuildx_user_install_run`, after their files. `cloneMissing` refuses a
@@ -1331,9 +1432,15 @@ reaches `std.debug.print` does not compile for Apple's other platforms.
   packager's, under *Unsigned output, four signed outputs, no releases*); a
   universal `lipo` bundle; `Exec=` arguments other than the `opens` field
   code; a `linux_subdir` for other targets.
-- **`Ipa` beyond an iOS or tvOS app:** visionOS and watchOS (`IpaPlatform`
-  has neither), app extensions, embedded frameworks and dSYMs are not
+- **`Ipa` beyond an iOS or tvOS app:** visionOS (`IpaPlatform` has none), a
+  watchOS app for a device (`Ipa.problem` refuses one: its `.ipa` wraps it in
+  an iPhone app's, not worked out), app extensions, embedded frameworks and dSYMs are not
   built.
+- **`DeviceInstall`, still to check:** a scratch consumer installed, launched and
+  upgraded a development-signed app on an iPhone 12 Pro Max over USB
+  (2026-12-31). Not yet: an Apple TV, an iPad, Wi-Fi, and a locked device.
+- **`DeviceInstall` beyond installing:** removing an app, its console output
+  and several devices at once are not built.
 - **`Authenticode`, still to check:** it has signed x86_64 programs with a real
   account (2026-12-25: Azure's chain, DigiCert's stamp, both accepted by
   zigcodesign's `authenticode verify`). Not yet: Windows accepting one

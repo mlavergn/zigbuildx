@@ -6,10 +6,12 @@ const builtin = @import("builtin");
 /// Whether this code is compiled in Debug mode.
 pub const is_debug = builtin.mode == .debug;
 
-/// Generic helpers the extensions share, knowing nothing of manifests: `File`, `Git`, `RPath`.
+/// Generic helpers the extensions share, knowing nothing of manifests: `Checkouts`, `File`, `Git`, `RPath`.
 pub const core = @import("core/module.zig");
 /// Sibling and worktree dependencies, distribution builds and vendoring: `Deps`, `Sync`, `Stage`, `Vendor`, ….
 pub const deps = @import("deps/module.zig");
+/// The device tool's command and what it runs `devicectl` with, which alone need zigcoredevice: `DeviceInstallRun`, `TimedRunner`.
+pub const device = @import("device/module.zig");
 /// Zig's generated documentation, extended and served: `Docs`, `DocsServer`.
 pub const docs = @import("docs/module.zig");
 /// Where a product installs for one user, per OS and install type: `Install`, `InstallLayout`, `InstallPath`.

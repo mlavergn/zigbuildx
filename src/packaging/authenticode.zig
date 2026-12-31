@@ -1,6 +1,5 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const zigbuildx = @import("../module.zig");
 const mod = @import("module.zig");
 
 /// What `Authenticode.add` signs, and the account it signs with.
@@ -37,12 +36,7 @@ pub const Authenticode = struct {
     /// - `options`: The programs and the account.
     /// - Returns: Each program's signed copy, in `exes`' order; the step fails while the options have a problem.
     pub fn add(b: *std.Build, options: AuthenticodeOptions) []const std.Build.LazyPath {
-        const checkouts = mod.SigningCheckouts.folder(b) catch |err| std.process.fatal("cannot resolve the package root [{any}]", .{err});
-        const unsignable = mod.SigningCheckouts.problem(b, "authenticode", checkouts) catch @panic("OOM");
-        const run = if (unsignable == null) zigbuildx.deps.ToolArtifact.addSigning(b, checkouts) else b.addRunArtifact(zigbuildx.deps.ToolArtifact.add(b));
-        if (unsignable) |message| {
-            run.step.dependOn(&b.addFail(message).step);
-        }
+        const run = mod.Signing.addRun(b, "authenticode");
         if (Self.problem(b.allocator, options, b.graph.host.result.os.tag) catch @panic("OOM")) |message| {
             run.step.dependOn(&b.addFail(message).step);
         }

@@ -676,15 +676,6 @@ test "vendor proves the export builds with no packages but its own, and writes n
 /// The most `zig build` runs the end-to-end test allows a consumer to settle in: one per clone and one to build.
 const app_build_runs = 4;
 
-/// What a child process did: whether it exited 0, and its output.
-const Outcome = struct {
-    const Self = @This();
-    /// Whether it exited 0.
-    ok: bool,
-    /// Its stderr, then its stdout.
-    output: []const u8,
-};
-
 /// The end-to-end test's packages and its real `zig build` runs.
 const TestEndToEnd = struct {
     const Self = @This();
@@ -696,13 +687,13 @@ const TestEndToEnd = struct {
     /// - `argv`: The command.
     /// - `environ_map`: The child's environment.
     /// - Returns: What it did; spawn errors.
-    fn runIn(tree: *zigbuildx.testing.TestTree, sub: []const u8, argv: []const []const u8, environ_map: *const std.process.Environ.Map) !Outcome {
+    fn runIn(tree: *zigbuildx.testing.TestTree, sub: []const u8, argv: []const []const u8, environ_map: *const std.process.Environ.Map) !zigbuildx.testing.TestOutcome {
         const result = try std.process.run(tree.allocator(), tree.io, .{ .argv = argv, .cwd = .{ .path = try tree.path(sub) }, .environ_map = environ_map });
         const ok = switch (result.term) {
             .exited => |code| code == 0,
             else => false,
         };
-        return Outcome{ .ok = ok, .output = try std.mem.concat(tree.allocator(), u8, &.{ result.stderr, result.stdout }) };
+        return zigbuildx.testing.TestOutcome{ .ok = ok, .output = try std.mem.concat(tree.allocator(), u8, &.{ result.stderr, result.stdout }) };
     }
 
     /// Writes Zig package `name` at `<tmp>/<sub>`, a git checkout on `main` with nothing committed yet.
@@ -731,7 +722,7 @@ const TestEndToEnd = struct {
     /// - `zig`: The `zig` executable.
     /// - `environ_map`: The child's environment.
     /// - Returns: The last run's outcome; spawn errors.
-    fn buildApp(tree: *zigbuildx.testing.TestTree, zig: []const u8, environ_map: *const std.process.Environ.Map) !Outcome {
+    fn buildApp(tree: *zigbuildx.testing.TestTree, zig: []const u8, environ_map: *const std.process.Environ.Map) !zigbuildx.testing.TestOutcome {
         var outcome = try Self.runIn(tree, "app", &.{ zig, "build" }, environ_map);
         var runs: usize = 1;
         while (!outcome.ok and runs < app_build_runs and std.mem.find(u8, outcome.output, "re-run zig build") != null) : (runs += 1) {

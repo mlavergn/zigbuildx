@@ -60,12 +60,7 @@ pub const DeveloperId = struct {
     /// - `options`: The programs, checked but not yet added, and the identity.
     /// - Returns: The step, which fails while the options have a problem.
     pub fn addRun(b: *std.Build, command: []const u8, options: DeveloperIdOptions) *std.Build.Step.Run {
-        const checkouts = mod.SigningCheckouts.folder(b) catch |err| std.process.fatal("cannot resolve the package root [{any}]", .{err});
-        const unsignable = mod.SigningCheckouts.problem(b, "developer id", checkouts) catch @panic("OOM");
-        const run = if (unsignable == null) zigbuildx.deps.ToolArtifact.addSigning(b, checkouts) else b.addRunArtifact(zigbuildx.deps.ToolArtifact.add(b));
-        if (unsignable) |message| {
-            run.step.dependOn(&b.addFail(message).step);
-        }
+        const run = mod.Signing.addRun(b, "developer id");
         if (Self.problem(b.allocator, options, b.graph.host.result.os.tag) catch @panic("OOM")) |message| {
             run.step.dependOn(&b.addFail(message).step);
         }

@@ -90,6 +90,12 @@ pub const IpaUpload = struct {
     /// - Returns: What went wrong with the uploader's output, or null once uploaded; IO errors.
     fn upload(allocator: std.mem.Allocator, io: std.Io, uploader: []const []const u8, temporary: []const u8, ipa: []const u8, platform: mod.IpaPlatform, key: IpaUploadKey) !?[]const u8 {
         const name = std.Io.Dir.path.basename(ipa);
+        // Before the key is written: a watch app goes to the store only inside an iPhone's.
+        const platform_type = switch (platform) {
+            .iphoneos, .iphonesimulator => "ios",
+            .appletvos, .appletvsimulator => "appletvos",
+            .watchos, .watchsimulator => return try allocator.print("{s}: a watchOS app is not uploaded on its own", .{name}),
+        };
         var key_file = try zigbuildx.core.SecretFile.init(allocator, io, temporary, Self.folder_prefix, "key.p8", key.private_key);
         defer key_file.deinit();
         for (Self.steps) |step| {
@@ -97,7 +103,6 @@ pub const IpaUpload = struct {
             log.info("{s} {s} with App Store Connect, which can take minutes", .{ step.doing, name });
             var argv: std.ArrayList([]const u8) = .empty;
             try argv.appendSlice(allocator, uploader);
-            const platform_type = if (platform.isTv()) "appletvos" else "ios";
             try argv.appendSlice(allocator, &.{ step.option, "-f", ipa, "-t", platform_type, "--api-key", key.key_id, "--api-issuer", key.issuer_id, "--p8-file-path", key_file.paths.path });
             const result = try std.process.run(allocator, io, .{ .argv = argv.items });
             const said = try std.mem.concat(allocator, u8, &.{ result.stdout, result.stderr });

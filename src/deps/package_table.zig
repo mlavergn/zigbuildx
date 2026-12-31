@@ -1,4 +1,5 @@
 const std = @import("std");
+const zigbuildx = @import("../module.zig");
 
 /// Reads the build runner's generated package table (`@import("root").dependencies`) at comptime.
 pub const PackageTable = struct {
@@ -70,19 +71,6 @@ test "isFetched tells a fetched package from a .path one, wherever zig build run
 }
 
 test "isUnfetched tells a lazy dependency not fetched yet from one on disk" {
-    // Shaped as the build runner's package table writes them.
-    const Unfetched = struct {
-        const Self = @This();
-        /// The runner knows the package but has not fetched it.
-        pub const available = false;
-    };
-    const Fetched = struct {
-        const Self = @This();
-        /// The package is on disk.
-        pub const available = true;
-        /// Where it is.
-        pub const build_root = "zig-pkg/lazy-0.0.0";
-    };
-    try std.testing.expect(PackageTable.isUnfetched(Unfetched));
-    try std.testing.expect(!PackageTable.isUnfetched(Fetched));
+    try std.testing.expect(PackageTable.isUnfetched(zigbuildx.testing.TestUnfetched));
+    try std.testing.expect(!PackageTable.isUnfetched(zigbuildx.testing.TestFetched));
 }

@@ -39,8 +39,9 @@ pub const IpaSigning = struct {
     development: bool = false,
 };
 
-/// What `Ipa.add` builds: an iOS or tvOS app, laid out flat as those
-/// platforms run it, and, signed with an identity for a device, its `.ipa`.
+/// What `Ipa.add` builds: an iOS, tvOS or watchOS app, laid out flat as those
+/// platforms run it, and, signed with an identity for an iOS or tvOS device,
+/// its `.ipa`. A watchOS app is built for its Simulator only.
 pub const IpaOptions = struct {
     const Self = @This();
     /// The app's name: `<name>.app`, its executable, `CFBundleName` and `CFBundleDisplayName`.
@@ -51,9 +52,15 @@ pub const IpaOptions = struct {
     version: []const u8,
     /// `CFBundleVersion`, one to three numbers; empty for `version`'s.
     build_number: []const u8 = "",
-    /// The executable, built for an iOS or tvOS target (device or Simulator),
-    /// whose stated minimum (`aarch64-tvos.26.0`) is `MinimumOSVersion`.
+    /// The executable, built for an iOS or tvOS target (device or Simulator)
+    /// or a watchOS Simulator, whose stated minimum (`aarch64-tvos.26.0`) is
+    /// `MinimumOSVersion`.
     exe: *std.Build.Step.Compile,
+    /// The program to bundle in place of what `exe` emits, for one another
+    /// linker finished: `swiftc`, which alone links SwiftUI, so a watchOS
+    /// app's Zig is the library `exe` and this the executable made of it.
+    /// Null for `exe`'s own, which must then be a program.
+    linked: ?std.Build.LazyPath = null,
     /// Files placed in the bundle under their names (a bundle is flat: no `Resources/`).
     files: []const zigbuildx.platform.AppFile = &.{},
     /// Raw `<key>…</key>` lines added at the end of `Info.plist`'s dictionary.
@@ -80,7 +87,7 @@ pub const IpaOutput = struct {
     ipa: ?std.Build.LazyPath,
 };
 
-/// Builds an iOS or tvOS app bundle and, signed for a device, its `.ipa`.
+/// Builds an iOS, tvOS or watchOS Simulator app bundle and, signed for an iOS or tvOS device, its `.ipa`.
 ///
 /// The host tool's `ipa` command does the work while the build runs: it lays
 /// out `<name>.app`, writes `Info.plist` with the keys Xcode adds (the SDK's
@@ -113,12 +120,7 @@ pub const Ipa = struct {
         const target = options.exe.root_module.resolved_target orelse b.graph.host;
         const platform = mod.IpaPlatform.of(target.result);
         // Only a build that signs compiles the tool zigcodesign is linked into, and needs its checkout.
-        const checkouts = if (options.signing != null) mod.SigningCheckouts.folder(b) catch |err| std.process.fatal("cannot resolve the package root [{any}]", .{err}) else null;
-        const unsignable = if (checkouts) |folder| mod.SigningCheckouts.problem(b, options.name, folder) catch @panic("OOM") else null;
-        const run = if (checkouts != null and unsignable == null) zigbuildx.deps.ToolArtifact.addSigning(b, checkouts.?) else b.addRunArtifact(zigbuildx.deps.ToolArtifact.add(b));
-        if (unsignable) |message| {
-            run.step.dependOn(&b.addFail(message).step);
-        }
+        const run = if (options.signing != null) mod.Signing.addRun(b, options.name) else b.addRunArtifact(zigbuildx.deps.ToolArtifact.add(b));
         run.setName(b.fmt("ipa {s}", .{options.name}));
         // The signing paths are plain arguments, resolved by the tool: from the package root, wherever `zig build` runs.
         run.setCwd(b.path("."));
@@ -142,7 +144,7 @@ pub const Ipa = struct {
             b.fmt("--platform={s}", .{sdk_name}),
             b.fmt("--min={s}", .{zigbuildx.platform.App.osVersionMin(b.allocator, target.query) catch @panic("OOM") orelse ""}),
         });
-        run.addFileArg2(options.exe.getEmittedBin(), .{ .prefix = "--exe=" });
+        run.addFileArg2(options.linked orelse options.exe.getEmittedBin(), .{ .prefix = "--exe=" });
         for (options.files) |file| {
             run.addFileArg2(file.path, .{ .prefix = b.fmt("--file={s}=", .{file.name}) });
         }
@@ -202,7 +204,7 @@ pub const Ipa = struct {
     ///
     /// - `allocator`: Owns the message.
     /// - `options`: The app.
-    /// - `platform`: The executable's platform, or null when it is not iOS or tvOS.
+    /// - `platform`: The executable's platform, or null when it is not iOS, tvOS or watchOS.
     /// - `query`: The target as asked for.
     /// - Returns: The message, or null when nothing is wrong; allocation errors.
     fn problem(allocator: std.mem.Allocator, options: IpaOptions, platform: ?mod.IpaPlatform, query: std.Target.Query) !?[]u8 {
@@ -212,11 +214,15 @@ pub const Ipa = struct {
         if (options.build_number.len != 0 and !Self.isPlainVersion(options.build_number)) {
             return try allocator.print("{s}: build_number \"{s}\" must be one to three numbers", .{ options.name, options.build_number });
         }
-        const known = platform orelse return try allocator.print("{s}: an .ipa needs an iOS or tvOS target (aarch64-tvos.26.0, aarch64-ios.18.0-simulator)", .{options.name});
+        const known = platform orelse return try allocator.print("{s}: an .ipa needs an iOS or tvOS target (aarch64-tvos.26.0, aarch64-ios.18.0-simulator), or a watchOS Simulator's", .{options.name});
+        if (known.problem()) |message| {
+            return try allocator.print("{s}: {s}", .{ options.name, message });
+        }
         if (try zigbuildx.platform.App.osVersionMin(allocator, query) == null) {
-            const os_name = if (known.isTv()) "tvOS" else "iOS";
-            const os_tag = if (known.isTv()) "tvos" else "ios";
-            return try allocator.print("{s}: the target states no minimum {s} (-Dtarget=aarch64-{s}.26.0)", .{ options.name, os_name, os_tag });
+            return try allocator.print("{s}: the target states no minimum {s} (-Dtarget=aarch64-{s}.26.0)", .{ options.name, known.osName(), known.osTag() });
+        }
+        if (options.linked == null and !Self.isProgram(options.exe.kind)) {
+            return try allocator.print("{s}: exe is a library, not a program; set linked to the executable made of it", .{options.name});
         }
         for (options.files) |file| {
             if (try zigbuildx.platform.App.bundleFileProblem(allocator, options.name, file.name)) |message| {
@@ -270,6 +276,17 @@ pub const Ipa = struct {
         return null;
     }
 
+    /// Reports whether an artifact is a program an app can run.
+    ///
+    /// - `kind`: The artifact's kind.
+    /// - Returns: `true` for an executable, a test's included.
+    fn isProgram(kind: std.Build.Step.Compile.Kind) bool {
+        return switch (kind) {
+            .exe, .@"test" => true,
+            .lib, .obj, .test_obj => false,
+        };
+    }
+
     /// Reports whether a bundle file would replace what the bundle holds of its own.
     /// The comparison ignores case, as a Mac's file system does.
     ///
@@ -306,16 +323,17 @@ pub const Ipa = struct {
 const TestIpa = struct {
     const Self = @This();
 
-    /// Returns options for the checks, which never read the executable.
+    /// Returns options for the checks, with the program in `linked`, so `exe` is never read.
     ///
     /// - Returns: The options.
     fn options() IpaOptions {
-        // SAFETY: the checks under test never read `exe`.
+        // SAFETY: with `linked` set, the checks never read `exe`.
         return IpaOptions{
             .name = "Hello",
             .identifier = "com.example.hello",
             .version = "1.2.0",
             .exe = undefined,
+            .linked = std.Build.LazyPath.zig_lib,
         };
     }
 };
@@ -329,6 +347,10 @@ test "problem names the first bad option" {
 
     try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, TestIpa.options(), null, tv)).?, "iOS or tvOS target") != null);
     try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, TestIpa.options(), .appletvos, .{ .os_tag = .tvos })).?, "no minimum tvOS") != null);
+    const watch: std.Target.Query = .{ .os_tag = .watchos, .abi = .simulator, .os_version_min = .{ .semver = .{ .major = 26, .minor = 0, .patch = 0 } } };
+    try std.testing.expectEqual(null, try Ipa.problem(allocator, TestIpa.options(), .watchsimulator, watch));
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, TestIpa.options(), .watchsimulator, .{ .os_tag = .watchos, .abi = .simulator })).?, "no minimum watchOS") != null);
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, TestIpa.options(), .watchos, watch)).?, "Simulator only") != null);
 
     var options = TestIpa.options();
     options.build_number = "202612031200+1";
@@ -382,6 +404,23 @@ test "problem names the first bad option" {
     options.signing = .{ .store = "../team.zsec", .entitlements = "app.entitlements", .development = true };
     try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "never for development") != null);
     options.signing.?.development = false;
+    try std.testing.expectEqual(null, try Ipa.problem(allocator, options, .appletvos, tv));
+}
+
+test "problem refuses a library with no program made of it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const tv: std.Target.Query = .{ .os_tag = .tvos, .os_version_min = .{ .semver = .{ .major = 26, .minor = 0, .patch = 0 } } };
+    // SAFETY: the checks read only its kind, set below.
+    var exe: std.Build.Step.Compile = undefined;
+    var options = TestIpa.options();
+    options.exe = &exe;
+    exe.kind = .lib;
+    try std.testing.expectEqual(null, try Ipa.problem(allocator, options, .appletvos, tv));
+    options.linked = null;
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "exe is a library") != null);
+    exe.kind = .exe;
     try std.testing.expectEqual(null, try Ipa.problem(allocator, options, .appletvos, tv));
 }
 

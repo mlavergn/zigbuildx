@@ -2,6 +2,8 @@
 
 const std = @import("std");
 
+/// Packages checked out beside the one being built, whose modules a host tool links.
+pub const Checkouts = @import("checkouts.zig").Checkouts;
 /// File-system primitives the extensions share.
 pub const File = @import("file.zig").File;
 /// Runs `git` for the build.
