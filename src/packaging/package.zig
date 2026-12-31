@@ -162,16 +162,22 @@ pub const Package = struct {
                 return try allocator.print("{s}: every program and the app must be built for one target", .{exe.name});
             }
             if (options.app) |app| {
-                if (app.exe == exe) return try allocator.print("{s}: .app installs its own executable; leave it out of .programs", .{exe.name});
+                if (app.exe == exe) {
+                    return try allocator.print("{s}: .app installs its own executable; leave it out of .programs", .{exe.name});
+                }
             }
         }
         if (options.app) |app| {
-            if (try Self.appMismatch(allocator, app, info)) |message| return message;
+            if (try Self.appMismatch(allocator, app, info)) |message| {
+                return message;
+            }
         }
         switch (target.os.tag) {
             .linux => {
                 for ([_]struct { []const u8, ?[]const u8 }{ .{ "deb", mod.Deb.arch(target) }, .{ "rpm", mod.Rpm.arch(target) } }) |format| {
-                    if (format[1] == null) return try allocator.print("{s}: no .{s} architecture for {s}-{s}", .{ info.name, format[0], @tagName(target.cpu.arch), @tagName(target.abi) });
+                    if (format[1] == null) {
+                        return try allocator.print("{s}: no .{s} architecture for {s}-{s}", .{ info.name, format[0], @tagName(target.cpu.arch), @tagName(target.abi) });
+                    }
                 }
                 for (options.libraries) |library| {
                     if (!zigbuildx.core.File.isContainedPath(library.name) or std.mem.findAny(u8, library.name, "/\\=") != null) {
@@ -185,8 +191,12 @@ pub const Package = struct {
                 }
             },
             .macos => {
-                if (options.app == null) return try allocator.print("{s}: a .dmg holds an app; set .app", .{info.name});
-                if (b.graph.host.result.os.tag != .macos) return try allocator.print("{s}: a .dmg needs macOS's hdiutil; build it on a Mac", .{info.name});
+                if (options.app == null) {
+                    return try allocator.print("{s}: a .dmg holds an app; set .app", .{info.name});
+                }
+                if (b.graph.host.result.os.tag != .macos) {
+                    return try allocator.print("{s}: a .dmg needs macOS's hdiutil; build it on a Mac", .{info.name});
+                }
             },
             else => return try allocator.print("{s}: zigbuildx makes no package for {s}", .{ info.name, @tagName(target.os.tag) }),
         }
@@ -219,16 +229,22 @@ pub const Package = struct {
     fn addLinux(self: *Self, b: *std.Build, options: PackageOptions, info: *const mod.PackageInfo, target: std.Target) void {
         const entries = Self.linuxEntries(b, options, info) catch @panic("OOM");
         // Checked here, not in `problem`: laying the files out declares the app's desktop entry, once.
-        for (entries, 0..) |entry, i| for (entries[i + 1 ..]) |other| {
-            if (Self.overlaps(entry.dest, other.dest)) {
-                self.step.dependOn(&b.addFail(b.fmt("{s}: two files install at /{s}", .{ info.name, other.dest })).step);
-                return;
+        for (entries, 0..) |entry, i| {
+            for (entries[i + 1 ..]) |other| {
+                if (Self.overlaps(entry.dest, other.dest)) {
+                    self.step.dependOn(&b.addFail(b.fmt("{s}: two files install at /{s}", .{ info.name, other.dest })).step);
+                    return;
+                }
             }
-        };
+        }
         if (options.libraries.len != 0) {
             const rpath = b.fmt("$ORIGIN/../lib/{s}", .{info.name});
-            for (options.programs) |exe| zigbuildx.core.RPath.addOnce(exe.root_module, rpath);
-            if (options.app) |app| zigbuildx.core.RPath.addOnce(app.exe.root_module, rpath);
+            for (options.programs) |exe| {
+                zigbuildx.core.RPath.addOnce(exe.root_module, rpath);
+            }
+            if (options.app) |app| {
+                zigbuildx.core.RPath.addOnce(app.exe.root_module, rpath);
+            }
         }
         var text = std.Io.Writer.Allocating.init(b.allocator);
         std.zon.stringify.serialize(info.*, .{ .whitespace = false }, &text.writer) catch @panic("OOM");
@@ -250,7 +266,7 @@ pub const Package = struct {
     /// - `arch`: The format's architecture name.
     /// - `entries`: The files.
     /// - Returns: The package file.
-    fn addFormat(self: *Self, b: *std.Build, format: []const u8, file_name: []const u8, info_file: std.Build.LazyPath, arch: []const u8, entries: []const PackageEntry) std.Build.LazyPath {
+    fn addFormat(self: *const Self, b: *std.Build, format: []const u8, file_name: []const u8, info_file: std.Build.LazyPath, arch: []const u8, entries: []const PackageEntry) std.Build.LazyPath {
         const run = b.addRunArtifact(zigbuildx.deps.ToolArtifact.add(b));
         run.setName(b.fmt("package {s}", .{file_name}));
         run.addArgs(&.{ "package", format });
@@ -258,7 +274,9 @@ pub const Package = struct {
         run.addFileArg2(info_file, .{});
         run.addArg(arch);
         // File arguments, so each file's contents are part of the step's inputs.
-        for (entries) |entry| run.addFileArg2(entry.path, .{ .prefix = b.fmt("--file={o}:{s}=", .{ entry.mode, entry.dest }) });
+        for (entries) |entry| {
+            run.addFileArg2(entry.path, .{ .prefix = b.fmt("--file={o}:{s}=", .{ entry.mode, entry.dest }) });
+        }
         const install = b.addInstallFileWithDir(out, .prefix, b.fmt("{s}/{s}", .{ install_subdir, file_name }));
         self.step.dependOn(&install.step);
         return out;
@@ -296,14 +314,22 @@ pub const Package = struct {
         var entries: std.ArrayList(PackageEntry) = .empty;
         const executable = mod.PayloadFile.executable_mode;
         const plain = mod.PayloadFile.file_mode;
-        for (options.programs) |exe| try entries.append(allocator, .{ .path = exe.getEmittedBin(), .dest = try allocator.print("usr/bin/{s}", .{exe.name}), .mode = executable });
+        for (options.programs) |exe| {
+            try entries.append(allocator, .{ .path = exe.getEmittedBin(), .dest = try allocator.print("usr/bin/{s}", .{exe.name}), .mode = executable });
+        }
         if (options.app) |app| {
             try entries.append(allocator, .{ .path = app.exe.getEmittedBin(), .dest = try allocator.print("usr/bin/{s}", .{try app.linuxName(allocator)}), .mode = executable });
             try entries.append(allocator, .{ .path = zigbuildx.platform.App.addDesktopEntry(b, app), .dest = try allocator.print("usr/{s}", .{try app.linuxDesktopPath(allocator)}), .mode = plain });
-            if (app.png) |png| try entries.append(allocator, .{ .path = png, .dest = try allocator.print("usr/{s}", .{try app.linuxIconPath(allocator)}), .mode = plain });
+            if (app.png) |png| {
+                try entries.append(allocator, .{ .path = png, .dest = try allocator.print("usr/{s}", .{try app.linuxIconPath(allocator)}), .mode = plain });
+            }
         }
-        for (options.libraries) |library| try entries.append(allocator, .{ .path = library.path, .dest = try allocator.print("usr/lib/{s}/{s}", .{ info.name, library.name }), .mode = plain });
-        for (options.files) |file| try entries.append(allocator, .{ .path = file.path, .dest = try allocator.print("usr/{s}", .{file.dest}), .mode = if (file.executable) executable else plain });
+        for (options.libraries) |library| {
+            try entries.append(allocator, .{ .path = library.path, .dest = try allocator.print("usr/lib/{s}/{s}", .{ info.name, library.name }), .mode = plain });
+        }
+        for (options.files) |file| {
+            try entries.append(allocator, .{ .path = file.path, .dest = try allocator.print("usr/{s}", .{file.dest}), .mode = if (file.executable) executable else plain });
+        }
         return entries.items;
     }
 
@@ -324,7 +350,9 @@ pub const Package = struct {
     /// - Returns: `true` when they cannot both be installed.
     fn overlaps(a: []const u8, b: []const u8) bool {
         const short, const long = if (a.len <= b.len) .{ a, b } else .{ b, a };
-        if (!std.mem.startsWith(u8, long, short)) return false;
+        if (!std.mem.startsWith(u8, long, short)) {
+            return false;
+        }
         return long.len == short.len or long[short.len] == '/';
     }
 };
@@ -345,10 +373,20 @@ test "appMismatch holds the app to the name and identifier package.zon gives" {
     defer arena.deinit();
     const allocator = arena.allocator();
     // SAFETY: appMismatch reads only the name and identifier, never `exe`.
-    const app: zigbuildx.platform.AppBundle = .{ .name = "Hello", .identifier = "com.example.hello", .version = "1.2.0", .exe = undefined };
+    const app: zigbuildx.platform.AppBundle = .{
+        .name = "Hello",
+        .identifier = "com.example.hello",
+        .version = "1.2.0",
+        .exe = undefined,
+    };
     const unnamed = mod.PackageInfo{ .name = "hello", .version = "1.2.0" };
     try std.testing.expectEqual(null, try Package.appMismatch(allocator, app, &unnamed));
-    const named = mod.PackageInfo{ .name = "hello", .version = "1.2.0", .product_name = "Hello", .product_bundle_identifier = "com.example.hello" };
+    const named = mod.PackageInfo{
+        .name = "hello",
+        .version = "1.2.0",
+        .product_name = "Hello",
+        .product_bundle_identifier = "com.example.hello",
+    };
     try std.testing.expectEqual(null, try Package.appMismatch(allocator, app, &named));
     const renamed = mod.PackageInfo{ .name = "hello", .version = "1.2.0", .product_name = "Howdy" };
     try std.testing.expect(std.mem.find(u8, (try Package.appMismatch(allocator, app, &renamed)).?, "product_name is \"Howdy\"") != null);

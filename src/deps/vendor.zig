@@ -89,7 +89,16 @@ pub const Vendor = struct {
     pub fn init(allocator: std.mem.Allocator, io: std.Io, root: []const u8, zig: []const u8, out_dir: []const u8, environ_map: *const std.process.Environ.Map) !Self {
         const work = try std.Io.Dir.path.join(allocator, &.{ root, ".zig-cache", "zigbuildx-vendor" });
         const proof_cache = try std.Io.Dir.path.join(allocator, &.{ work, "global-cache" });
-        return .{ .allocator = allocator, .io = io, .root = root, .zig = zig, .out_dir = out_dir, .environ_map = environ_map, .work = work, .proof_cache = proof_cache };
+        return Self{
+            .allocator = allocator,
+            .io = io,
+            .root = root,
+            .zig = zig,
+            .out_dir = out_dir,
+            .environ_map = environ_map,
+            .work = work,
+            .proof_cache = proof_cache,
+        };
     }
 
     /// `zigbuildx vendor <root> <zig> <out-dir> <zigbuildx-name>`: writes the consumer's vendored tarball into `out-dir`.
@@ -107,7 +116,9 @@ pub const Vendor = struct {
         const io = process_init.io;
         const root = try std.Io.Dir.cwd().realPathFileAlloc(io, args[1], allocator);
         var self = try Self.init(allocator, io, root, args[2], args[3], process_init.environ_map);
-        if (!std.mem.eql(u8, args[4], "-")) self.zigbuildx = args[4];
+        if (!std.mem.eql(u8, args[4], "-")) {
+            self.zigbuildx = args[4];
+        }
         self.run() catch |err| {
             self.logFailure(err);
             return if (err == error.DepsFailed) err else error.DepsFailed;
@@ -136,17 +147,23 @@ pub const Vendor = struct {
         try std.Io.Dir.cwd().createDirPath(self.io, self.work);
         const lock = try std.Io.Dir.cwd().createFile(self.io, try std.Io.Dir.path.join(self.allocator, &.{ self.work, "vendor.lock" }), .{ .lock = .exclusive });
         defer lock.close(self.io);
-        if (try Self.isVendored(self.allocator, self.io, self.root)) return self.fail("{s} is a vendored tree already", .{self.root});
+        if (try Self.isVendored(self.allocator, self.io, self.root)) {
+            return self.fail("{s} is a vendored tree already", .{self.root});
+        }
         if (try zigbuildx.core.File.exists(self.io, try self.rootPath(mod.Stage.backup_name))) {
             return self.fail("build.zig.zon is rewritten for a distribution build ({s} holds the original); run zig build dev first", .{mod.Stage.backup_name});
         }
-        if (!try zigbuildx.core.File.exists(self.io, try self.rootPath(".git"))) return self.fail("{s} is not a git checkout, so it has no commit to vendor", .{self.root});
+        if (!try zigbuildx.core.File.exists(self.io, try self.rootPath(".git"))) {
+            return self.fail("{s} is not a git checkout, so it has no commit to vendor", .{self.root});
+        }
         const source = try zigbuildx.core.File.readOptionalZ(self.allocator, self.io, try self.rootPath("build.zig.zon"), std.Io.Limit.limited(mod.Manifest.max_bytes)) orelse return self.fail("no build.zig.zon in {s}", .{self.root});
         const manifest = mod.Manifest.parse(self.allocator, source) catch return self.fail("cannot parse the build.zig.zon of {s}", .{self.root});
         const commit = try zigbuildx.core.Git.revParse(self.allocator, self.io, self.root, "HEAD") orelse return self.fail("{s} has no commits", .{self.root});
         const version = if (manifest.version.len > 0) manifest.version else "0.0.0";
         // They name a directory that is deleted and recreated: a `/` or `..` would point it elsewhere.
-        if (!Self.isPlainName(manifest.name) or !Self.isPlainName(version)) return self.fail("cannot name a tarball from .name \"{s}\" and .version \"{s}\"", .{ manifest.name, version });
+        if (!Self.isPlainName(manifest.name) or !Self.isPlainName(version)) {
+            return self.fail("cannot name a tarball from .name \"{s}\" and .version \"{s}\"", .{ manifest.name, version });
+        }
         const top = try self.allocator.print("{s}-{s}-{s}", .{ manifest.name, version, commit[0..Self.commit_digits] });
         const export_dir = try std.Io.Dir.path.join(self.allocator, &.{ self.work, top });
 
@@ -159,13 +176,18 @@ pub const Vendor = struct {
         try std.Io.Dir.cwd().deleteTree(self.io, export_dir);
         try stage.exportCommit(self.root, commit, export_dir);
         stage.run() catch |err| {
-            if (err == error.DepsFailed) return self.fail("{s}", .{stage.problem});
+            if (err == error.DepsFailed) {
+                return self.fail("{s}", .{stage.problem});
+            }
             return err;
         };
 
         try self.fetchAll(export_dir);
+        try self.scrub(export_dir);
         try self.mark(export_dir, manifest, commit, &stage);
-        if (self.prove) try self.proveBuild(export_dir);
+        if (self.prove) {
+            try self.proveBuild(export_dir);
+        }
         try self.writeTarball(export_dir, top, try zigbuildx.core.Git.commitTime(self.allocator, self.io, self.root));
         try std.Io.Dir.cwd().deleteTree(self.io, export_dir);
     }
@@ -193,6 +215,21 @@ pub const Vendor = struct {
         return self.fail("zig build --fetch=all failed in the export:\n{s}", .{output});
     }
 
+    /// Removes the credentials from the URLs the export's manifest names.
+    /// Call it once every package is fetched, as a `.url`'s may have been needed for that.
+    ///
+    /// - `self`: The run.
+    /// - `export_dir`: The export.
+    /// - Returns: IO and manifest errors.
+    fn scrub(self: *const Self, export_dir: []const u8) !void {
+        const path = try std.Io.Dir.path.join(self.allocator, &.{ export_dir, "build.zig.zon" });
+        const source = try zigbuildx.core.File.readOptionalZ(self.allocator, self.io, path, std.Io.Limit.limited(mod.Manifest.max_bytes)) orelse return;
+        const text = try mod.Stage.scrubbed(self.allocator, source, true);
+        if (text.ptr != source.ptr) {
+            try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = path, .data = text });
+        }
+    }
+
     /// Writes the marker: the Zig release, this zigbuildx, the root's commit, and where each sibling came from.
     ///
     /// - `self`: The run.
@@ -205,12 +242,20 @@ pub const Vendor = struct {
         var text = std.Io.Writer.Allocating.init(self.allocator);
         const writer = &text.writer;
         try writer.print(".{{\n    .zig = \"{f}\",\n", .{std.zig.fmtString(builtin.zig_version_string)});
-        if (self.zigbuildx) |name| for (manifest.entries) |entry| {
-            if (!std.mem.eql(u8, entry.name, name)) continue;
-            if (entry.hash) |hash| try writer.print("    .zigbuildx = \"{f}\",\n", .{std.zig.fmtString(hash)});
-        };
+        if (self.zigbuildx) |name| {
+            for (manifest.entries) |entry| {
+                if (!std.mem.eql(u8, entry.name, name)) {
+                    continue;
+                }
+                if (entry.hash) |hash| {
+                    try writer.print("    .zigbuildx = \"{f}\",\n", .{std.zig.fmtString(hash)});
+                }
+            }
+        }
         try writer.print("    .commit = \"{s}\",\n    .siblings = .{{\n", .{commit});
-        for (stage.nodes.items) |node| try writer.print("        .{{ .path = \"{f}\", .url = \"{f}\" }},\n", .{ std.zig.fmtString(node.rel), std.zig.fmtString(node.url) });
+        for (stage.nodes.items) |node| {
+            try writer.print("        .{{ .path = \"{f}\", .url = \"{f}\" }},\n", .{ std.zig.fmtString(node.rel), std.zig.fmtString(node.url) });
+        }
         try writer.writeAll("    },\n}\n");
         const marker = try std.Io.Dir.path.join(self.allocator, &.{ export_dir, Self.marker_name });
         try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = marker, .data = text.written() });
@@ -238,7 +283,9 @@ pub const Vendor = struct {
         var store = try cwd.openDir(self.io, packages, .{ .iterate = true });
         defer store.close(self.io);
         var it = store.iterate();
-        if (try it.next(self.io)) |entry| return self.fail("the export fetched {s} while it built, so no tarball was written; it is missing from zig-pkg/", .{entry.name});
+        if (try it.next(self.io)) |entry| {
+            return self.fail("the export fetched {s} while it built, so no tarball was written; it is missing from zig-pkg/", .{entry.name});
+        }
         // The build's own outputs are not sources.
         inline for (.{ ".zig-cache", "zig-out" }) |name| {
             try cwd.deleteTree(self.io, try std.Io.Dir.path.join(self.allocator, &.{ export_dir, name }));
@@ -256,7 +303,9 @@ pub const Vendor = struct {
         const argv = try std.mem.concat(self.allocator, []const u8, &.{ &.{self.zig}, args });
         const result = try std.process.run(self.allocator, self.io, .{ .argv = argv, .cwd = .{ .path = dir }, .environ_map = environ_map });
         switch (result.term) {
-            .exited => |code| if (code == 0) return null,
+            .exited => |code| if (code == 0) {
+                return null;
+            },
             else => {},
         }
         const output = std.mem.trim(u8, result.stderr, " \t\r\n");
@@ -294,21 +343,23 @@ pub const Vendor = struct {
             tar.prefix = top;
             var read_buffer: [64 * 1024]u8 = undefined;
             var link_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-            for (entries) |entry| switch (entry.kind) {
-                .directory => try tar.writeDir(entry.name, .{ .mode = Self.executable_mode, .mtime = mtime }),
-                .sym_link => {
-                    const len = try dir.readLink(self.io, entry.path, &link_buffer);
-                    try tar.writeLink(entry.name, link_buffer[0..len], .{ .mode = Self.link_mode, .mtime = mtime });
-                },
-                // `listTree` lets nothing else through.
-                else => {
-                    var member = try dir.openFile(self.io, entry.path, .{});
-                    defer member.close(self.io);
-                    const stat = try member.stat(self.io);
-                    var reader = member.reader(self.io, &read_buffer);
-                    try tar.writeFileStream(entry.name, stat.size, &reader.interface, .{ .mode = if (Self.isExecutable(stat)) Self.executable_mode else Self.file_mode, .mtime = mtime });
-                },
-            };
+            for (entries) |entry| {
+                switch (entry.kind) {
+                    .directory => try tar.writeDir(entry.name, .{ .mode = Self.executable_mode, .mtime = mtime }),
+                    .sym_link => {
+                        const len = try dir.readLink(self.io, entry.path, &link_buffer);
+                        try tar.writeLink(entry.name, link_buffer[0..len], .{ .mode = Self.link_mode, .mtime = mtime });
+                    },
+                    // `listTree` lets nothing else through.
+                    else => {
+                        var member = try dir.openFile(self.io, entry.path, .{});
+                        defer member.close(self.io);
+                        const stat = try member.stat(self.io);
+                        var reader = member.reader(self.io, &read_buffer);
+                        try tar.writeFileStream(entry.name, stat.size, &reader.interface, .{ .mode = if (Self.isExecutable(stat)) Self.executable_mode else Self.file_mode, .mtime = mtime });
+                    },
+                }
+            }
             try compress.finish();
             try file_writer.interface.flush();
         }
@@ -325,7 +376,9 @@ pub const Vendor = struct {
         var walker = try dir.walkSelectively(self.allocator);
         defer walker.deinit();
         while (try walker.next(self.io)) |entry| {
-            if (std.mem.eql(u8, entry.basename, ".git")) continue;
+            if (std.mem.eql(u8, entry.basename, ".git")) {
+                continue;
+            }
             switch (entry.kind) {
                 .file, .directory, .sym_link => {},
                 // A FIFO would block the read forever; a device or socket has no contents to ship.
@@ -335,7 +388,9 @@ pub const Vendor = struct {
             // A tar names entries with `/`, whatever the host's separator.
             const name = try std.mem.replaceOwned(u8, self.allocator, path, "\\", "/");
             try entries.append(self.allocator, .{ .path = path, .name = name, .kind = entry.kind });
-            if (entry.kind == .directory) try walker.enter(self.io, entry);
+            if (entry.kind == .directory) {
+                try walker.enter(self.io, entry);
+            }
         }
         std.mem.sort(TreeEntry, entries.items, {}, TreeEntry.lessThan);
         return entries.items;
@@ -346,8 +401,14 @@ pub const Vendor = struct {
     /// - `text`: A manifest's `.name` or `.version`.
     /// - Returns: `true` when it is safe in a file name.
     fn isPlainName(text: []const u8) bool {
-        if (text.len == 0 or text[0] == '.') return false;
-        for (text) |c| if (!std.ascii.isAlphanumeric(c) and std.mem.findScalar(u8, "._+-", c) == null) return false;
+        if (text.len == 0 or text[0] == '.') {
+            return false;
+        }
+        for (text) |c| {
+            if (!std.ascii.isAlphanumeric(c) and std.mem.findScalar(u8, "._+-", c) == null) {
+                return false;
+            }
+        }
         return true;
     }
 
@@ -356,7 +417,9 @@ pub const Vendor = struct {
     /// - `stat`: The file's metadata.
     /// - Returns: `true` for an executable.
     fn isExecutable(stat: std.Io.File.Stat) bool {
-        if (comptime !std.Io.File.Permissions.has_executable_bit) return false;
+        if (comptime !std.Io.File.Permissions.has_executable_bit) {
+            return false;
+        }
         return stat.permissions.toMode() & Self.owner_execute != 0;
     }
 
@@ -388,25 +451,6 @@ pub const Vendor = struct {
 const TestVendor = struct {
     const Self = @This();
 
-    /// Makes `tree`'s consumer a committed Zig package and git checkout declaring `dependencies`, with siblings cloned beside it.
-    ///
-    /// - `tree`: The fixture.
-    /// - `dependencies`: The body of its `.dependencies`.
-    /// - `build_zig`: Its `build.zig`.
-    /// - `siblings`: The upstreams to clone at `<tmp>/<name>`.
-    /// - Returns: IO and spawn errors.
-    fn consumer(tree: *zigbuildx.testing.TestTree, dependencies: []const u8, build_zig: []const u8, siblings: []const []const u8) !void {
-        for (siblings) |name| try tree.run(&.{ "git", "clone", "--quiet", try tree.path(try tree.allocator().print("origin/{s}", .{name})), try tree.path(name) });
-        const dir = try tree.path("consumer");
-        try tree.run(&.{ "git", "init", "--quiet", "--initial-branch=main", dir });
-        // A whole manifest, as `zig build` needs: the fingerprint's checksum is the name's.
-        const fingerprint = (@as(u64, std.hash.Crc32.hash("consumer")) << 32) | 1;
-        try tree.write("consumer/build.zig.zon", try tree.allocator().print(".{{ .name = .consumer, .version = \"1.2.3\", .fingerprint = 0x{x}, .dependencies = .{{ {s} }}, .paths = .{{\"\"}} }}\n", .{ fingerprint, dependencies }));
-        try tree.write("consumer/build.zig", build_zig);
-        try tree.write("consumer/.gitignore", "deps/\n.zig-cache/\n");
-        try tree.commit(dir, "one");
-    }
-
     /// Creates a vendor run of `tree`'s consumer into `<tmp>/out`, its `zig` children on scratch caches, or skips without the `zig` executable.
     ///
     /// - `tree`: The fixture.
@@ -417,6 +461,27 @@ const TestVendor = struct {
         run.proof_cache = try tree.globalCache();
         run.prove = false;
         return run;
+    }
+
+    /// Makes `tree`'s consumer a committed Zig package and git checkout declaring `dependencies`, with siblings cloned beside it.
+    ///
+    /// - `tree`: The fixture.
+    /// - `dependencies`: The body of its `.dependencies`.
+    /// - `build_zig`: Its `build.zig`.
+    /// - `siblings`: The upstreams to clone at `<tmp>/<name>`.
+    /// - Returns: IO and spawn errors.
+    fn consumer(tree: *zigbuildx.testing.TestTree, dependencies: []const u8, build_zig: []const u8, siblings: []const []const u8) !void {
+        for (siblings) |name| {
+            try tree.run(&.{ "git", "clone", "--quiet", try tree.path(try tree.allocator().print("origin/{s}", .{name})), try tree.path(name) });
+        }
+        const dir = try tree.path("consumer");
+        try tree.run(&.{ "git", "init", "--quiet", "--initial-branch=main", dir });
+        // A whole manifest, as `zig build` needs: the fingerprint's checksum is the name's.
+        const fingerprint = (@as(u64, std.hash.Crc32.hash("consumer")) << 32) | 1;
+        try tree.write("consumer/build.zig.zon", try tree.allocator().print(".{{ .name = .consumer, .version = \"1.2.3\", .fingerprint = 0x{x}, .dependencies = .{{ {s} }}, .paths = .{{\"\"}} }}\n", .{ fingerprint, dependencies }));
+        try tree.write("consumer/build.zig", build_zig);
+        try tree.write("consumer/.gitignore", "deps/\n.zig-cache/\n");
+        try tree.commit(dir, "one");
     }
 
     /// Runs a vendor run that must fail, and returns its problem.
@@ -495,7 +560,9 @@ test "vendor writes the root, its inside checkouts and its siblings at their HEA
             leaf_found = true;
             try packages.access(tree.io, try tree.allocator().print("{s}/two", .{entry.name}), .{});
         }
-        if (std.mem.startsWith(u8, entry.name, "mid-")) try std.testing.expectError(error.FileNotFound, packages.access(tree.io, try tree.allocator().print("{s}/untracked", .{entry.name}), .{}));
+        if (std.mem.startsWith(u8, entry.name, "mid-")) {
+            try std.testing.expectError(error.FileNotFound, packages.access(tree.io, try tree.allocator().print("{s}/untracked", .{entry.name}), .{}));
+        }
     }
     try std.testing.expect(leaf_found);
 
@@ -506,6 +573,48 @@ test "vendor writes the root, its inside checkouts and its siblings at their HEA
     var nested = try TestVendor.init(&tree);
     nested.root = try tree.path(unpacked);
     try std.testing.expect(std.mem.find(u8, try TestVendor.fails(&nested), "vendored tree already") != null);
+}
+
+test "vendor ships no credentials from a URL: an archive's, a checkout's without an origin, or a manifest's own" {
+    var tree = try zigbuildx.testing.TestTree.init();
+    defer tree.deinit();
+    const secret = "s3cr3t";
+    const archive = "https://user:" ++ secret ++ "@example.com/a.zip";
+    // As an earlier build unpacked them: beside the root, inside it, and inside a sibling.
+    for ([_][]const u8{ "beside", "consumer/deps/inside" }) |dir| {
+        try tree.write(try tree.allocator().print("{s}/build.zig", .{dir}), "");
+        try tree.write(try tree.allocator().print("{s}/{s}", .{ dir, mod.ZipArchive.stamp_name }), archive ++ "\n");
+    }
+    try tree.upstream("lib", ".own = .{ .path = \"deps/own\", .archive = \"" ++ archive ++ "\" },");
+    try TestVendor.consumer(&tree, ".beside = .{ .path = \"../beside\", .archive = \"" ++ archive ++ "\" }, .inside = .{ .path = \"deps/inside\", .archive = \"" ++ archive ++ "\" }, .lib = .{ .path = \"../lib\", .clone = \"https://" ++ secret ++ "@example.com/lib.git\" },", "pub fn build(_: *@import(\"std\").Build) void {}\n", &.{"lib"});
+    // No origin to name, so its label comes from its `.clone`.
+    try tree.run(&.{ "git", "-C", try tree.path("lib"), "remote", "remove", "origin" });
+    var run = try TestVendor.init(&tree);
+    try run.run();
+    try TestVendor.extract(&tree, run.tarball, "unpacked");
+    var unpacked = try tree.tmp.dir.openDir(tree.io, "unpacked", .{ .iterate = true });
+    defer unpacked.close(tree.io);
+    var walker = try unpacked.walk(tree.allocator());
+    defer walker.deinit();
+    var files: usize = 0;
+    var labelled = false;
+    while (try walker.next(tree.io)) |entry| {
+        if (entry.kind != .file) {
+            continue;
+        }
+        files += 1;
+        const text = try unpacked.readFileAlloc(tree.io, entry.path, tree.allocator(), .unlimited);
+        if (std.mem.find(u8, text, secret) != null) {
+            log.warn("{s} holds the credentials", .{entry.path});
+            return error.TestUnexpectedResult;
+        }
+        if (std.mem.eql(u8, entry.basename, Vendor.marker_name)) {
+            labelled = std.mem.find(u8, text, "\"https://example.com/a.zip\"") != null and std.mem.find(u8, text, "git+https://example.com/lib.git#") != null;
+        }
+    }
+    // The three packages and the root's own files were looked at, and still say where each came from.
+    try std.testing.expect(files >= 7);
+    try std.testing.expect(labelled);
 }
 
 test "vendor refuses tracked changes and siblings off their refs, listing them all, and writes nothing" {
@@ -593,7 +702,7 @@ const TestEndToEnd = struct {
             .exited => |code| code == 0,
             else => false,
         };
-        return .{ .ok = ok, .output = try std.mem.concat(tree.allocator(), u8, &.{ result.stderr, result.stdout }) };
+        return Outcome{ .ok = ok, .output = try std.mem.concat(tree.allocator(), u8, &.{ result.stderr, result.stdout }) };
     }
 
     /// Writes Zig package `name` at `<tmp>/<sub>`, a git checkout on `main` with nothing committed yet.
@@ -656,7 +765,9 @@ test "vendor end to end: a consumer's tarball builds with every remote gone and 
     defer tree.deinit();
     const allocator = tree.allocator();
     const enabled = std.testing.environ.getAlloc(allocator, "ZIGBUILDX_VENDOR_CHECK") catch return error.SkipZigTest;
-    if (!std.mem.eql(u8, enabled, "1")) return error.SkipZigTest;
+    if (!std.mem.eql(u8, enabled, "1")) {
+        return error.SkipZigTest;
+    }
     const zig = try tree.zig();
     const global_cache = try tree.globalCache();
     const environ_map = try tree.zigEnviron();
@@ -678,7 +789,9 @@ test "vendor end to end: a consumer's tarball builds with every remote gone and 
     // This zigbuildx, from a copy of its `.paths`, as the working tree has it.
     const zigbuildx_dir = try tree.path("origin/zigbuildx");
     try std.Io.Dir.cwd().createDirPath(tree.io, zigbuildx_dir);
-    inline for (.{ "build.zig", "build.zig.zon" }) |name| try std.Io.Dir.cwd().copyFile(name, std.Io.Dir.cwd(), try std.Io.Dir.path.join(allocator, &.{ zigbuildx_dir, name }), tree.io, .{});
+    inline for (.{ "build.zig", "build.zig.zon" }) |name| {
+        try std.Io.Dir.cwd().copyFile(name, std.Io.Dir.cwd(), try std.Io.Dir.path.join(allocator, &.{ zigbuildx_dir, name }), tree.io, .{});
+    }
     try zigbuildx.core.File.copyTree(allocator, tree.io, "src", try std.Io.Dir.path.join(allocator, &.{ zigbuildx_dir, "src" }), &.{});
 
     try TestEndToEnd.package(&tree, "origin/app", "app", try allocator.print(".a = .{{ .path = \"../a\", .clone = \"{s}\", .branch = \"main\" }},", .{try tree.path("origin/a")}),
@@ -689,7 +802,9 @@ test "vendor end to end: a consumer's tarball builds with every remote gone and 
         \\    zigbuildx.Deps.cloneMissing(b, @import("build.zig.zon"));
         \\    const exe = b.addExecutable(.{ .name = "app", .root_module = b.createModule(.{ .root_source_file = b.path("app.zig"), .target = b.graph.host }) });
         \\    exe.root_module.addImport("a", b.dependency("a", .{}).module("a"));
-        \\    if (b.lazyDependency("lazy", .{})) |lazy| exe.root_module.addImport("lazy", lazy.module("lazy"));
+        \\    if (b.dependencyLazy("lazy", .{})) |lazy| {
+        \\        exe.root_module.addImport("lazy", lazy.module("lazy"));
+        \\    } else |_| {}
         \\    b.installArtifact(exe);
         \\}
         \\
@@ -709,7 +824,9 @@ test "vendor end to end: a consumer's tarball builds with every remote gone and 
 
     // Develop mode clones `../a` and `../b` beside `app`.
     const develop = try TestEndToEnd.buildApp(&tree, zig, environ_map);
-    if (!develop.ok) std.debug.print("{s}\n", .{develop.output});
+    if (!develop.ok) {
+        std.debug.print("{s}\n", .{develop.output});
+    }
     try std.testing.expect(develop.ok);
     try tree.tmp.dir.access(tree.io, "a/.git", .{});
     try tree.tmp.dir.access(tree.io, "b/.git", .{});
@@ -733,7 +850,9 @@ test "vendor end to end: a consumer's tarball builds with every remote gone and 
     try tree.write("a/untracked-file", "not committed");
 
     const vendored = try TestEndToEnd.runIn(&tree, "app", &.{ zig, "build", "vendor" }, environ_map);
-    if (!vendored.ok) std.debug.print("{s}\n", .{vendored.output});
+    if (!vendored.ok) {
+        std.debug.print("{s}\n", .{vendored.output});
+    }
     try std.testing.expect(vendored.ok);
     try std.testing.expect(std.mem.find(u8, vendored.output, "../b is at") != null);
     try std.testing.expect(std.mem.find(u8, vendored.output, "app is at") == null);
@@ -757,7 +876,9 @@ test "vendor end to end: a consumer's tarball builds with every remote gone and 
     const packages = try std.Io.Dir.path.join(allocator, &.{ global_cache, "p" });
     try std.Io.Dir.cwd().deleteTree(tree.io, packages);
     const offline = try TestEndToEnd.runIn(&tree, unpacked, &.{ zig, "build" }, environ_map);
-    if (!offline.ok) std.debug.print("{s}\n", .{offline.output});
+    if (!offline.ok) {
+        std.debug.print("{s}\n", .{offline.output});
+    }
     try std.testing.expect(offline.ok);
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(tree.io, packages, .{}));
     const shipped = try TestEndToEnd.runIn(&tree, unpacked, &.{try tree.path(try allocator.print("{s}/zig-out/bin/{s}", .{ unpacked, exe }))}, environ_map);

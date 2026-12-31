@@ -81,9 +81,13 @@ pub const AppBundle = struct {
     /// - `allocator`: Owns the name.
     /// - Returns: `linux_name`, or when it is empty `name` with ASCII letters in lowercase and a hyphen for each space; allocation errors.
     pub fn linuxName(self: *const Self, allocator: std.mem.Allocator) ![]u8 {
-        if (self.linux_name.len != 0) return allocator.dupe(u8, self.linux_name);
+        if (self.linux_name.len != 0) {
+            return allocator.dupe(u8, self.linux_name);
+        }
         const file_name = try allocator.alloc(u8, self.name.len);
-        for (self.name, file_name) |from, *to| to.* = if (std.ascii.isWhitespace(from)) '-' else std.ascii.toLower(from);
+        for (self.name, file_name) |from, *to| {
+            to.* = if (std.ascii.isWhitespace(from)) '-' else std.ascii.toLower(from);
+        }
         return file_name;
     }
 
@@ -124,7 +128,13 @@ const TestBundle = struct {
     /// - Returns: The app.
     fn named(name: []const u8, linux_name: []const u8) AppBundle {
         // SAFETY: the names under test never read `exe`.
-        return .{ .name = name, .linux_name = linux_name, .identifier = "com.example.hello", .version = "1.2.0", .exe = undefined };
+        return AppBundle{
+            .name = name,
+            .linux_name = linux_name,
+            .identifier = "com.example.hello",
+            .version = "1.2.0",
+            .exe = undefined,
+        };
     }
 };
 

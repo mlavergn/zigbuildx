@@ -34,7 +34,9 @@ pub const Swift = struct {
     /// - Returns: The dylib, or null when the target is not macOS or the host cannot run `swiftc`.
     pub fn addDylib(b: *std.Build, options: SwiftDylib) ?std.Build.LazyPath {
         const target = options.target.result;
-        if (target.os.tag != .macos or b.graph.host.result.os.tag != .macos) return null;
+        if (target.os.tag != .macos or b.graph.host.result.os.tag != .macos) {
+            return null;
+        }
         const file_name = b.fmt("lib{s}.dylib", .{options.name});
         const swiftc = b.addSystemCommand(&.{
             "swiftc",
@@ -64,7 +66,9 @@ pub const Swift = struct {
         }
         swiftc.addArg("-o");
         const dylib = swiftc.addOutputFileArg2(file_name, .{});
-        for (options.sources) |source| swiftc.addFileArg2(source, .{});
+        for (options.sources) |source| {
+            swiftc.addFileArg2(source, .{});
+        }
         // Lets a package that depends on this one find the dylib through `Swift.fromDependency`.
         b.addNamedLazyPath(b.fmt("lib{s}", .{options.name}), dylib);
         return dylib;
@@ -107,7 +111,9 @@ pub const Swift = struct {
         // macOS nothing is ever registered.
         const lib_name = dep.builder.fmt("lib{s}", .{name});
         const dylib = dep.builder.named_lazy_paths.get(lib_name);
-        if (dylib == null) log.debug("{s} registered no {s}", .{ dep.builder.dep_prefix, lib_name });
+        if (dylib == null) {
+            log.debug("{s} registered no {s}", .{ dep.builder.dep_prefix, lib_name });
+        }
         return dylib;
     }
 

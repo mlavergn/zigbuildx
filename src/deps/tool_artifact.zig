@@ -38,7 +38,9 @@ pub const ToolArtifact = struct {
     /// - Returns: The step, with no arguments yet; panics as `add` does.
     pub fn addSigning(b: *std.Build, checkouts: []const u8) *std.Build.Step.Run {
         const tool = Self.artifact(b, Self.signing_name, .{ .@"signing-checkouts" = checkouts });
-        if (b.graph.host.result.os.tag != .macos) return b.addRunArtifact(tool);
+        if (b.graph.host.result.os.tag != .macos) {
+            return b.addRunArtifact(tool);
+        }
         // On a Mac what runs is a copy the tool signed itself, with the hardened runtime: the keychain hands it a token, and
         // without that runtime any program could load code into it (`DYLD_INSERT_LIBRARIES`) and be taken for it. The copy is
         // the same file in every project, as the tool is.
@@ -58,9 +60,13 @@ pub const ToolArtifact = struct {
     /// - Returns: The field `build.zig.zon` gives it, or null when the root does not list it itself.
     pub fn dependencyName() ?[]const u8 {
         const root = @import("root");
-        if (comptime !@hasDecl(root, "dependencies")) return null;
+        if (comptime !@hasDecl(root, "dependencies")) {
+            return null;
+        }
         inline for (root.dependencies.root_deps) |dep| {
-            if (comptime Self.isSelf(@field(root.dependencies.packages, dep[1]))) return dep[0];
+            if (comptime Self.isSelf(@field(root.dependencies.packages, dep[1]))) {
+                return dep[0];
+            }
         }
         return null;
     }
@@ -73,11 +79,15 @@ pub const ToolArtifact = struct {
     /// - Returns: The executable; panics when `b`'s package does not depend on this zigbuildx.
     fn artifact(b: *std.Build, artifact_name: []const u8, options: anytype) *std.Build.Step.Compile {
         const root = @import("root");
-        if (comptime !@hasDecl(root, "dependencies")) @panic("ToolArtifact.add runs only in a build runner");
+        if (comptime !@hasDecl(root, "dependencies")) {
+            @panic("ToolArtifact.add runs only in a build runner");
+        }
         // By identity, not name: two packages in one build may each depend on a different zigbuildx.
         inline for (@typeInfo(root.dependencies.packages).@"struct".decl_names) |decl_name| {
             const package = @field(root.dependencies.packages, decl_name);
-            if (comptime Self.isSelf(package)) return b.dependencyFromBuildZig(package.build_zig, options).artifact(artifact_name);
+            if (comptime Self.isSelf(package)) {
+                return b.dependencyFromBuildZig(package.build_zig, options).artifact(artifact_name);
+            }
         }
         @panic("zigbuildx is not among the build's packages");
     }
@@ -87,7 +97,9 @@ pub const ToolArtifact = struct {
     /// - `package`: The entry.
     /// - Returns: `true` when its `build.zig` re-exports this module's `Deps`.
     fn isSelf(comptime package: type) bool {
-        if (!@hasDecl(package, "build_zig")) return false;
+        if (!@hasDecl(package, "build_zig")) {
+            return false;
+        }
         const build_zig = package.build_zig;
         return @hasDecl(build_zig, "Deps") and @TypeOf(build_zig.Deps) == type and build_zig.Deps == mod.Deps;
     }

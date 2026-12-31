@@ -50,7 +50,9 @@ pub const Dmg = struct {
 // Unit Tests
 
 test "create writes an image hdiutil reads and removes its staging folder" {
-    if (builtin.os.tag != .macos) return error.SkipZigTest;
+    if (builtin.os.tag != .macos) {
+        return error.SkipZigTest;
+    }
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();

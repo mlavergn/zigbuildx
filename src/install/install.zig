@@ -39,6 +39,11 @@ pub const Install = struct {
         const files = b.addWriteFiles();
         const module = b.createModule(.{ .root_source_file = files.add(path_file_name, path_source) });
         const found = mod.InstallLookup.find(b, options);
-        return .{ .product = found.product, .directory = found.directory, .problem = found.problem, .module = module };
+        return Self{
+            .product = found.product,
+            .directory = found.directory,
+            .problem = found.problem,
+            .module = module,
+        };
     }
 };

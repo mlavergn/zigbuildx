@@ -121,7 +121,8 @@ make vendor     # the end-to-end check of zig build vendor (about a minute), bef
     `../<name>`).
   - On a sibling (`../x`), `.branch` or `.tag` says what it is cloned at,
     and what a distribution build uses: a `.branch` is followed, a `.tag`
-    is left where it is. `.sha` is refused there.
+    is left where it is. `.sha` is refused there, and on any dependency
+    under `cloneMissing`, which makes no worktrees.
 
 ```zig
 .{
@@ -280,6 +281,8 @@ one. Every field is optional:
     .product_name = "Hello", // Xcode's PRODUCT_NAME: the .app, the desktop entry's Name
     .product_bundle_identifier = "com.example.hello", // Xcode's PRODUCT_BUNDLE_IDENTIFIER
     .products = .{.{ .name = "hello-agent", .type = .daemon }}, // what installs where: see Install locations
+    .mdns_service = "_hello._tcp", // the DNS-SD service type its programs advertise
+    .mdns_service_migrate = .{"_oldhello._tcp"}, // the types it used before
     .deb_depends = .{"libc6 (>= 2.31)"},
     .rpm_requires = .{"glibc >= 2.31"},
 }
@@ -295,6 +298,11 @@ than return, so `zig build package` still reports it:
 const info = zigbuildx.Package.readInfo(b) orelse zigbuildx.PackageInfo{ .version = zon.version, .product_name = "Hello", .product_bundle_identifier = "com.example.hello" };
 const app: zigbuildx.AppBundle = .{ .name = info.product_name, .identifier = info.product_bundle_identifier, .version = info.version, .exe = exe };
 ```
+
+`mdns_service` and `mdns_service_migrate` keep the names the product is found
+by over mDNS there too. zigbuildx checks that each is a service type
+(`_name._tcp` or `_name._udp`), named once, and advertises nothing: `build()` hands them to
+its programs from `Package.readInfo(b)`. Both are empty unless set.
 
 A pre-release version sorts before its release (`1.2.0-rc.1` is written
 `1.2.0~rc.1`). A bad field, two files at one path, or a target with no
@@ -702,6 +710,7 @@ try android.configure(lib); // lib's target from zigbuildx.Android.resolveTarget
 
 const docs = zigbuildx.Docs.includePrivate(b, lib.getEmittedDocs());
 // Serve it on 127.0.0.1 (a free port, or a fixed one), open the browser, block until Ctrl-C.
+// It answers only as 127.0.0.1 or localhost, not under another name for this machine.
 b.step("docs-serve", "Serve the docs").dependOn(zigbuildx.Docs.addServe(b, docs, 0));
 ```
 
@@ -774,6 +783,9 @@ zig build                 # nothing is fetched, cloned or updated
   nobody else can fetch that commit.
 - **Not included:** untracked files, Zig itself, and anything outside the
   packages, such as an SDK or an NDK.
+- **Credentials** in a `.clone`, `.archive` or git remote URL are left out of
+  the tarball, and so are those in the project's own `.url`s. Ones in a
+  sibling's `.url`, or in any other file, ship as they are.
 - **Inside a vendored tree** zigbuildx does nothing: `-Ddist`, `dev`,
   `zigbuildx-pin` and `vendor` fail with a message.
 - `sync` does not declare `vendor` yet.

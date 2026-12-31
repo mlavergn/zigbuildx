@@ -9,6 +9,8 @@ const builtin = @import("builtin");
 /// stands in for a `python3 -m http.server` the host may not have. It serves
 /// one directory, answers GET and HEAD with one response per connection, and
 /// never decodes a request's path, so no request can name a file outside it.
+/// It answers only requests addressed to this machine, so a web page whose own
+/// name is made to resolve here cannot read the docs through the browser.
 pub const DocsServer = struct {
     const Self = @This();
 
@@ -18,7 +20,7 @@ pub const DocsServer = struct {
     /// The size of each connection's read and write buffers.
     const buffer_size = 16 * 1024;
 
-    /// Allocates each response's body.
+    /// Allocates each response's body, from several connections at once.
     allocator: std.mem.Allocator,
     /// The listening socket and its streams.
     io: std.Io,
@@ -35,7 +37,7 @@ pub const DocsServer = struct {
     /// - `port`: The port, or 0 for one the OS picks.
     /// - Returns: The server; `error.InvalidIpAddress` cannot happen for `host`.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, root: std.Io.Dir, port: u16) !Self {
-        return .{
+        return Self{
             .allocator = allocator,
             .io = io,
             .root = root,
@@ -84,15 +86,7 @@ pub const DocsServer = struct {
 
         // Only once the socket is bound, so the browser cannot beat it there.
         self.openInBrowser(url);
-
-        while (true) {
-            const stream = listener.accept(self.io) catch |err| {
-                log.err("accept failed [{t}]", .{err});
-                continue;
-            };
-            defer stream.close(self.io);
-            self.serveConnection(stream) catch |err| log.warn("request failed [{t}]", .{err});
-        }
+        self.serve(&listener);
     }
 
     /// Returns the file a request target names, relative to the site; anything that could leave it is refused.
@@ -102,14 +96,22 @@ pub const DocsServer = struct {
     pub fn sitePath(target: []const u8) ?[]const u8 {
         const end = std.mem.findAny(u8, target, "?#") orelse target.len;
         const path = target[0..end];
-        if (path.len == 0 or path[0] != '/') return null;
+        if (path.len == 0 or path[0] != '/') {
+            return null;
+        }
         const relative = path[1..];
-        if (relative.len == 0) return "index.html";
+        if (relative.len == 0) {
+            return "index.html";
+        }
         // Never percent-decoded, so `%2e%2e` names a file of that name; an absolute path (`//etc`), a backslash and a drive's colon are refused.
-        if (relative[0] == '/' or std.mem.findAny(u8, relative, "\\:") != null) return null;
+        if (relative[0] == '/' or std.mem.findAny(u8, relative, "\\:") != null) {
+            return null;
+        }
         var parts = std.mem.splitScalar(u8, relative, '/');
         while (parts.next()) |part| {
-            if (std.mem.eql(u8, part, "..")) return null;
+            if (std.mem.eql(u8, part, "..")) {
+                return null;
+            }
         }
         return relative;
     }
@@ -131,9 +133,70 @@ pub const DocsServer = struct {
             .{ ".png", "image/png" },
         };
         for (types) |entry| {
-            if (std.mem.endsWith(u8, path, entry[0])) return entry[1];
+            if (std.mem.endsWith(u8, path, entry[0])) {
+                return entry[1];
+            }
         }
         return "application/octet-stream";
+    }
+
+    /// Reports whether a request's `Host` names this machine's loopback, whatever the port.
+    ///
+    /// - `value`: The header's value; null when the request has none.
+    /// - Returns: `true` for `127.0.0.1` and `localhost`; a port forwarded from another machine keeps those names.
+    pub fn isLoopbackHost(value: ?[]const u8) bool {
+        const name = value orelse return false;
+        const bare = name[0 .. std.mem.findScalar(u8, name, ':') orelse name.len];
+        return std.mem.eql(u8, bare, host) or std.ascii.eqlIgnoreCase(bare, "localhost");
+    }
+
+    /// Answers connections until the task is canceled.
+    ///
+    /// - `self`: The server.
+    /// - `listener`: The bound socket; the caller closes it.
+    fn serve(self: *const Self, listener: *std.Io.net.Server) void {
+        var connections = std.Io.Group.init;
+        defer connections.cancel(self.io);
+        while (true) {
+            const stream = listener.accept(self.io) catch |err| switch (err) {
+                error.Canceled => return,
+                else => {
+                    log.err("accept failed [{t}]", .{err});
+                    continue;
+                },
+            };
+            // Each on its own: a browser opens connections it may never use, and one that sends nothing would hold up the rest.
+            connections.concurrent(self.io, Self.answer, .{ self, stream }) catch |err| {
+                log.warn("answering one connection at a time [{t}]", .{err});
+                // A cancelation the answer met would be spent on it, and `accept` would then wait forever.
+                const protection = self.io.swapCancelProtection(.blocked);
+                defer _ = self.io.swapCancelProtection(protection);
+                self.answer(stream);
+            };
+        }
+    }
+
+    /// Answers the one request on `stream`, then closes it; a failure is only logged.
+    ///
+    /// - `self`: The server.
+    /// - `stream`: The accepted connection.
+    fn answer(self: *const Self, stream: std.Io.net.Stream) void {
+        defer stream.close(self.io);
+        self.serveConnection(stream) catch |err| log.warn("request failed [{t}]", .{err});
+    }
+
+    /// Reads a request's `Host` header.
+    ///
+    /// - `request`: The request, its head received and not yet answered.
+    /// - Returns: The value, borrowed from the request, or null when it has none.
+    fn hostOf(request: *const std.http.Server.Request) ?[]const u8 {
+        var headers = request.iterateHeaders();
+        while (headers.next()) |header| {
+            if (std.ascii.eqlIgnoreCase(header.name, "host")) {
+                return header.value;
+            }
+        }
+        return null;
     }
 
     /// Answers the one request on `stream`; the caller closes it.
@@ -154,6 +217,9 @@ pub const DocsServer = struct {
             else => return err,
         };
 
+        if (!Self.isLoopbackHost(Self.hostOf(&request))) {
+            return request.respond("this server answers only for localhost\n", .{ .status = .misdirected_request, .keep_alive = false });
+        }
         if (request.head.method != .GET and request.head.method != .HEAD) {
             return request.respond("method not allowed\n", .{ .status = .method_not_allowed, .keep_alive = false });
         }
@@ -197,6 +263,95 @@ pub const DocsServer = struct {
 // -----------------------------------------------------------------------------
 // Unit Tests
 
+/// What a request a test races against the clock came to.
+const TestAnswer = union(enum) {
+    const Self = @This();
+    /// The whole response, or why there is none.
+    response: anyerror![]u8,
+    /// No response in time.
+    late: std.Io.Cancelable!void,
+};
+
+/// A site served on a port of its own, and requests to it.
+const TestSite = struct {
+    const Self = @This();
+    /// How long a response may take: far longer than one does, so only a server that is stuck runs out of it.
+    const patience_seconds = 10;
+
+    /// Requests `/` and reads the response.
+    ///
+    /// - `allocator`: Owns the response.
+    /// - `address`: The server.
+    /// - `headers`: The request's headers, each ending in a line break.
+    /// - Returns: The response, head and body; network errors.
+    fn request(allocator: std.mem.Allocator, address: std.Io.net.IpAddress, headers: []const u8) anyerror![]u8 {
+        const io = std.testing.io;
+        const stream = try address.connect(io, .{ .mode = .stream });
+        defer stream.close(io);
+        var write_buffer: [256]u8 = undefined;
+        var writer = stream.writer(io, &write_buffer);
+        try writer.interface.print("GET / HTTP/1.1\r\n{s}\r\n", .{headers});
+        try writer.interface.flush();
+        var read_buffer: [1024]u8 = undefined;
+        var reader = stream.reader(io, &read_buffer);
+        return reader.interface.allocRemaining(allocator, std.Io.Limit.limited(4096));
+    }
+
+    /// Expects a response with a status, and with the site's page only when that is 200.
+    ///
+    /// - `address`: The server.
+    /// - `headers`: The request's headers, each ending in a line break.
+    /// - `status`: The status expected.
+    /// - Returns: `error.TestUnexpectedResult` for another response, or none in time; network errors.
+    fn expectStatus(address: std.Io.net.IpAddress, headers: []const u8, status: []const u8) !void {
+        const io = std.testing.io;
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        var buffer: [2]TestAnswer = undefined;
+        var race = std.Io.Select(TestAnswer).init(io, &buffer);
+        defer race.cancelDiscard();
+        try race.concurrent(.response, Self.request, .{ arena.allocator(), address, headers });
+        try race.concurrent(.late, std.Io.sleep, .{ io, std.Io.Duration.fromSeconds(patience_seconds), std.Io.Clock.awake });
+        const text = switch (try race.await()) {
+            .response => |response| try response,
+            .late => return error.TestUnexpectedResult,
+        };
+        try std.testing.expect(std.mem.startsWith(u8, text, try arena.allocator().print("HTTP/1.1 {s} ", .{status})));
+        try std.testing.expectEqual(std.mem.eql(u8, status, "200"), std.mem.endsWith(u8, text, "the docs"));
+    }
+};
+
+test "serve answers while another connection sends nothing, and only requests addressed to this machine" {
+    // The connection that sends nothing is canceled at the end, which the server warns of.
+    std.testing.log_level = .err;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "index.html", .data = "the docs" });
+    const server = try DocsServer.init(std.testing.allocator, io, tmp.dir, 0);
+    var listener = try server.address.listen(io, .{});
+    defer listener.deinit(io);
+    var serving = try io.concurrent(DocsServer.serve, .{ &server, &listener });
+    defer serving.cancel(io);
+    const address = listener.socket.address;
+    // Connected first, so it is accepted first.
+    const idle = try address.connect(io, .{ .mode = .stream });
+    defer idle.close(io);
+    try TestSite.expectStatus(address, "Host: 127.0.0.1:8000\r\n", "200");
+    try TestSite.expectStatus(address, "host: LocalHost\r\n", "200");
+    try TestSite.expectStatus(address, "Host: evil.example:8000\r\n", "421");
+    try TestSite.expectStatus(address, "", "421");
+}
+
+test "isLoopbackHost takes this machine's names alone" {
+    for ([_][]const u8{ "127.0.0.1", "127.0.0.1:8000", "localhost", "LOCALHOST:1" }) |name| {
+        try std.testing.expect(DocsServer.isLoopbackHost(name));
+    }
+    for ([_]?[]const u8{ null, "", ":8000", "evil.example", "127.0.0.1.evil.example", "localhost.evil.example:80", "0.0.0.0" }) |name| {
+        try std.testing.expect(!DocsServer.isLoopbackHost(name));
+    }
+}
+
 test "sitePath maps the root to index.html and strips the query" {
     try std.testing.expectEqualStrings("index.html", DocsServer.sitePath("/").?);
     try std.testing.expectEqualStrings("index.html", DocsServer.sitePath("/?a=b").?);
@@ -206,7 +361,9 @@ test "sitePath maps the root to index.html and strips the query" {
 
 test "sitePath refuses anything that could leave the site" {
     const refused = [_][]const u8{ "", "main.js", "//etc/passwd", "/../x", "/a/../../x", "/..", "/a\\b", "/C:/x" };
-    for (refused) |target| try std.testing.expectEqual(null, DocsServer.sitePath(target));
+    for (refused) |target| {
+        try std.testing.expectEqual(null, DocsServer.sitePath(target));
+    }
     // Never decoded, so this names a file called `%2e%2e`, inside the site.
     try std.testing.expectEqualStrings("%2e%2e/x", DocsServer.sitePath("/%2e%2e/x").?);
 }

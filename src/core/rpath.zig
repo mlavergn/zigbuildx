@@ -13,7 +13,9 @@ pub const RPath = struct {
     /// - `module`: The module.
     /// - `rpath`: The rpath, as the linker is to see it.
     pub fn addOnce(module: *std.Build.Module, rpath: []const u8) void {
-        if (!Self.has(module, rpath)) module.addRPathSpecial(rpath);
+        if (!Self.has(module, rpath)) {
+            module.addRPathSpecial(rpath);
+        }
     }
 
     /// Reports whether a module already has a special rpath.
@@ -22,10 +24,14 @@ pub const RPath = struct {
     /// - `rpath`: The rpath.
     /// - Returns: `true` when one of its rpaths is `rpath`.
     pub fn has(module: *const std.Build.Module, rpath: []const u8) bool {
-        for (module.rpaths.items) |existing| switch (existing) {
-            .special => |special| if (std.mem.eql(u8, special, rpath)) return true,
-            .lazy_path => {},
-        };
+        for (module.rpaths.items) |existing| {
+            switch (existing) {
+                .special => |special| if (std.mem.eql(u8, special, rpath)) {
+                    return true;
+                },
+                .lazy_path => {},
+            }
+        }
         return false;
     }
 };

@@ -63,16 +63,28 @@ pub const DeveloperId = struct {
         const checkouts = mod.SigningCheckouts.folder(b) catch |err| std.process.fatal("cannot resolve the package root [{any}]", .{err});
         const unsignable = mod.SigningCheckouts.problem(b, "developer id", checkouts) catch @panic("OOM");
         const run = if (unsignable == null) zigbuildx.deps.ToolArtifact.addSigning(b, checkouts) else b.addRunArtifact(zigbuildx.deps.ToolArtifact.add(b));
-        if (unsignable) |message| run.step.dependOn(&b.addFail(message).step);
-        if (Self.problem(b.allocator, options, b.graph.host.result.os.tag) catch @panic("OOM")) |message| run.step.dependOn(&b.addFail(message).step);
+        if (unsignable) |message| {
+            run.step.dependOn(&b.addFail(message).step);
+        }
+        if (Self.problem(b.allocator, options, b.graph.host.result.os.tag) catch @panic("OOM")) |message| {
+            run.step.dependOn(&b.addFail(message).step);
+        }
         run.setName("developer id");
         // The identity's paths are plain arguments, resolved by the tool from the package root: their contents are never copied into the cache.
         run.setCwd(b.path("."));
         run.addArg(command);
-        if (options.store) |store| run.addArg(b.fmt("--store={s}", .{store}));
-        if (options.team) |team| run.addArg(b.fmt("--team={s}", .{team}));
-        if (options.certificate) |certificate| Self.addCertificate(b, run, "--certificate=", certificate);
-        if (options.key) |key| run.addArg(b.fmt("--key={s}", .{key}));
+        if (options.store) |store| {
+            run.addArg(b.fmt("--store={s}", .{store}));
+        }
+        if (options.team) |team| {
+            run.addArg(b.fmt("--team={s}", .{team}));
+        }
+        if (options.certificate) |certificate| {
+            Self.addCertificate(b, run, "--certificate=", certificate);
+        }
+        if (options.key) |key| {
+            run.addArg(b.fmt("--key={s}", .{key}));
+        }
         return run;
     }
 
@@ -85,7 +97,8 @@ pub const DeveloperId = struct {
     pub fn addCertificate(b: *std.Build, run: *std.Build.Step.Run, prefix: []const u8, certificate: []const u8) void {
         run.addArg(b.fmt("{s}{s}", .{ prefix, certificate }));
         // Tracked by its hash, so another certificate at the same path signs every program again.
-        run.addFileInput(if (std.Io.Dir.path.isAbsolute(certificate)) b.graph.cwdRelativePath(certificate) else b.path(certificate));
+        const file = if (std.Io.Dir.path.isAbsolute(certificate)) b.graph.cwdRelativePath(certificate) else b.path(certificate);
+        run.addFileInput(file);
     }
 
     /// Adds a program to a run, all but where its signed copy goes, which comes next.
@@ -96,7 +109,9 @@ pub const DeveloperId = struct {
     pub fn addProgram(b: *std.Build, run: *std.Build.Step.Run, program: mod.DeveloperIdProgram) void {
         run.addFileArg2(program.exe.getEmittedBin(), .{ .prefix = "--in=" });
         run.addArg(b.fmt("--identifier={s}", .{program.identifier}));
-        if (program.entitlements) |entitlements| run.addFileArg2(entitlements, .{ .prefix = "--entitlements=" });
+        if (program.entitlements) |entitlements| {
+            run.addFileArg2(entitlements, .{ .prefix = "--entitlements=" });
+        }
     }
 
     /// Describes the first thing wrong with `options`, as the build's failure message.
@@ -106,32 +121,58 @@ pub const DeveloperId = struct {
     /// - `host`: The OS the build runs on.
     /// - Returns: The message, or null when nothing is wrong; allocation errors.
     fn problem(allocator: std.mem.Allocator, options: DeveloperIdOptions, host: std.Target.Os.Tag) !?[]u8 {
-        if (options.programs.len == 0) return try allocator.dupe(u8, "developer id: programs names no program to sign");
+        if (options.programs.len == 0) {
+            return try allocator.dupe(u8, "developer id: programs names no program to sign");
+        }
         for (options.programs, 0..) |program, index| {
             const name = program.exe.name;
             const target = program.exe.root_module.resolved_target;
-            if (target == null or target.?.result.os.tag != .macos) return try allocator.print("developer id: {s} is not built for macOS (-Dtarget=aarch64-macos)", .{name});
-            if (program.exe.kind != .exe) return try allocator.print("developer id: {s} is not a program", .{name});
-            if (!zigbuildx.platform.App.isValidIdentifier(program.identifier)) return try allocator.print("developer id: {s}'s identifier \"{s}\" is not reverse DNS (com.example.tool)", .{ name, program.identifier });
+            if (target == null or target.?.result.os.tag != .macos) {
+                return try allocator.print("developer id: {s} is not built for macOS (-Dtarget=aarch64-macos)", .{name});
+            }
+            if (program.exe.kind != .exe) {
+                return try allocator.print("developer id: {s} is not a program", .{name});
+            }
+            if (!zigbuildx.platform.App.isValidIdentifier(program.identifier)) {
+                return try allocator.print("developer id: {s}'s identifier \"{s}\" is not reverse DNS (com.example.tool)", .{ name, program.identifier });
+            }
             for (options.programs[0..index]) |other| {
                 // Both would be written to one file, and a Mac's disk ignores case.
-                if (std.ascii.eqlIgnoreCase(other.exe.name, name)) return try allocator.print("developer id: two programs are named {s}; sign them with a step each", .{name});
+                if (std.ascii.eqlIgnoreCase(other.exe.name, name)) {
+                    return try allocator.print("developer id: two programs are named {s}; sign them with a step each", .{name});
+                }
             }
         }
         // Empty is an option left unset: said here, before anyone is asked to approve.
         for ([_]?[]const u8{ options.store, options.team, options.certificate, options.key }, [_][]const u8{ "store", "team", "certificate", "key" }) |value, name| {
-            if (value) |text| if (text.len == 0) return try allocator.print("developer id: {s} is empty; leave it null for none", .{name});
+            if (value) |text| {
+                if (text.len == 0) {
+                    return try allocator.print("developer id: {s} is empty; leave it null for none", .{name});
+                }
+            }
         }
         const from_store = options.store != null or options.team != null;
         const from_files = options.certificate != null or options.key != null;
-        if (from_store and from_files) return try allocator.dupe(u8, "developer id: the identity is a store's or files', not both");
-        if (!from_store and !from_files) return try allocator.dupe(u8, "developer id: no identity: name a store and team, or a certificate and key");
-        if (from_store and (options.store == null or options.team == null)) return try allocator.dupe(u8, "developer id: store and team go together");
-        if (from_files and (options.certificate == null or options.key == null)) return try allocator.dupe(u8, "developer id: certificate and key go together");
-        if (options.team) |team| {
-            if (!Self.isTeamId(team)) return try allocator.print("developer id: team \"{s}\" is not an Apple team ID (10 of A-Z and 0-9)", .{team});
+        if (from_store and from_files) {
+            return try allocator.dupe(u8, "developer id: the identity is a store's or files', not both");
         }
-        if (host != .macos) return try allocator.dupe(u8, "developer id: signing needs a Mac");
+        if (!from_store and !from_files) {
+            return try allocator.dupe(u8, "developer id: no identity: name a store and team, or a certificate and key");
+        }
+        if (from_store and (options.store == null or options.team == null)) {
+            return try allocator.dupe(u8, "developer id: store and team go together");
+        }
+        if (from_files and (options.certificate == null or options.key == null)) {
+            return try allocator.dupe(u8, "developer id: certificate and key go together");
+        }
+        if (options.team) |team| {
+            if (!Self.isTeamId(team)) {
+                return try allocator.print("developer id: team \"{s}\" is not an Apple team ID (10 of A-Z and 0-9)", .{team});
+            }
+        }
+        if (host != .macos) {
+            return try allocator.dupe(u8, "developer id: signing needs a Mac");
+        }
         return null;
     }
 
@@ -140,8 +181,14 @@ pub const DeveloperId = struct {
     /// - `text`: The text.
     /// - Returns: `true` for 10 capital letters and digits.
     fn isTeamId(text: []const u8) bool {
-        if (text.len != 10) return false;
-        for (text) |byte| if (!std.ascii.isUpper(byte) and !std.ascii.isDigit(byte)) return false;
+        if (text.len != 10) {
+            return false;
+        }
+        for (text) |byte| {
+            if (!std.ascii.isUpper(byte) and !std.ascii.isDigit(byte)) {
+                return false;
+            }
+        }
         return true;
     }
 };
@@ -198,9 +245,16 @@ test "developer id problem names the first bad option" {
         .{ .options = .{ .programs = &.{tool}, .certificate = "id.cer", .key = "" }, .text = "key is empty" },
         .{ .options = .{ .programs = &.{tool}, .store = "a.zsec" }, .text = "store and team go together" },
         .{ .options = .{ .programs = &.{tool}, .key = "id.pem" }, .text = "certificate and key go together" },
-        .{ .options = .{ .programs = &.{tool}, .store = "a.zsec", .team = "ABCDE12345", .certificate = "id.cer" }, .text = "not both" },
+        .{ .options = .{
+            .programs = &.{tool},
+            .store = "a.zsec",
+            .team = "ABCDE12345",
+            .certificate = "id.cer",
+        }, .text = "not both" },
         .{ .options = .{ .programs = &.{tool}, .store = "a.zsec", .team = "com.example.app" }, .text = "is not an Apple team ID" },
     };
-    for (cases) |case| try std.testing.expect(std.mem.find(u8, (try DeveloperId.problem(allocator, case.options, .macos)).?, case.text) != null);
+    for (cases) |case| {
+        try std.testing.expect(std.mem.find(u8, (try DeveloperId.problem(allocator, case.options, .macos)).?, case.text) != null);
+    }
     try std.testing.expect(std.mem.find(u8, (try DeveloperId.problem(allocator, filed, .linux)).?, "needs a Mac") != null);
 }

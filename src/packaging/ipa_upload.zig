@@ -38,8 +38,18 @@ pub const IpaUpload = struct {
     pub const altool = [_][]const u8{ mod.IpaRun.xcrun, "altool" };
     /// What `altool` does, in order: nothing is uploaded unless it validates.
     const steps = [_]IpaUploadStep{
-        .{ .option = "--validate-app", .result = "VERIFY", .doing = "validating", .unsure = "nothing was uploaded" },
-        .{ .option = "--upload-app", .result = "UPLOAD", .doing = "uploading", .unsure = "look for it in App Store Connect before uploading again" },
+        .{
+            .option = "--validate-app",
+            .result = "VERIFY",
+            .doing = "validating",
+            .unsure = "nothing was uploaded",
+        },
+        .{
+            .option = "--upload-app",
+            .result = "UPLOAD",
+            .doing = "uploading",
+            .unsure = "look for it in App Store Connect before uploading again",
+        },
     };
     /// The temporary folder when the environment names none.
     const default_temporary = "/tmp";
@@ -87,12 +97,17 @@ pub const IpaUpload = struct {
             log.info("{s} {s} with App Store Connect, which can take minutes", .{ step.doing, name });
             var argv: std.ArrayList([]const u8) = .empty;
             try argv.appendSlice(allocator, uploader);
-            try argv.appendSlice(allocator, &.{ step.option, "-f", ipa, "-t", if (platform.isTv()) "appletvos" else "ios", "--api-key", key.key_id, "--api-issuer", key.issuer_id, "--p8-file-path", key_file.paths.path });
+            const platform_type = if (platform.isTv()) "appletvos" else "ios";
+            try argv.appendSlice(allocator, &.{ step.option, "-f", ipa, "-t", platform_type, "--api-key", key.key_id, "--api-issuer", key.issuer_id, "--p8-file-path", key_file.paths.path });
             const result = try std.process.run(allocator, io, .{ .argv = argv.items });
             const said = try std.mem.concat(allocator, u8, &.{ result.stdout, result.stderr });
             const exited = result.term == .exited and result.term.exited == 0;
-            if (!exited or Self.says(said, step.result, " FAILED with ")) return try allocator.print("altool {s} failed for {s}:\n{s}", .{ step.option, name, said });
-            if (!Self.says(said, step.result, " SUCCEEDED with ")) return try allocator.print("altool {s} did not say that it succeeded for {s}; {s}:\n{s}", .{ step.option, name, step.unsure, said });
+            if (!exited or Self.says(said, step.result, " FAILED with ")) {
+                return try allocator.print("altool {s} failed for {s}:\n{s}", .{ step.option, name, said });
+            }
+            if (!Self.says(said, step.result, " SUCCEEDED with ")) {
+                return try allocator.print("altool {s} did not say that it succeeded for {s}; {s}:\n{s}", .{ step.option, name, step.unsure, said });
+            }
         }
         return null;
     }
@@ -108,7 +123,9 @@ pub const IpaUpload = struct {
         var lines = std.mem.tokenizeAny(u8, text, "\r\n");
         while (lines.next()) |line| {
             const at = std.mem.find(u8, line, outcome) orelse continue;
-            if (std.mem.find(u8, line[0..at], result) != null) return true;
+            if (std.mem.find(u8, line[0..at], result) != null) {
+                return true;
+            }
         }
         return false;
     }
@@ -148,7 +165,9 @@ const TestUpload = struct {
 };
 
 test "upload validates, then uploads, with the key in the owner's file, gone after" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    if (builtin.os.tag == .windows) {
+        return error.SkipZigTest;
+    }
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var tmp = std.testing.tmpDir(.{ .iterate = true });
@@ -166,7 +185,9 @@ test "upload validates, then uploads, with the key in the owner's file, gone aft
 }
 
 test "upload fails when altool exits so, says so, or says nothing, uploads nothing it could not validate, and leaves no key" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    if (builtin.os.tag == .windows) {
+        return error.SkipZigTest;
+    }
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     // The reply, part of the problem, and how many of the two steps ran.

@@ -65,7 +65,9 @@ pub const InstallPath = struct {
             defer allocator.free(local);
             text = try Self.replaced(allocator, text, "%LOCALAPPDATA%", local);
         }
-        if (std.mem.find(u8, text, "%USERPROFILE%") != null) text = try Self.replaced(allocator, text, "%USERPROFILE%", base);
+        if (std.mem.find(u8, text, "%USERPROFILE%") != null) {
+            text = try Self.replaced(allocator, text, "%USERPROFILE%", base);
+        }
         return text;
     }
 
@@ -75,7 +77,8 @@ pub const InstallPath = struct {
     /// - `environ_map`: The process environment.
     /// - Returns: The home, borrowed from `environ_map`, or null when it is unset or empty.
     pub fn home(os: std.Target.Os.Tag, environ_map: *const std.process.Environ.Map) ?[]const u8 {
-        return Self.value(environ_map, if (os == .windows) "USERPROFILE" else "HOME");
+        const variable = if (os == .windows) "USERPROFILE" else "HOME";
+        return Self.value(environ_map, variable);
     }
 
     /// Reports whether a path starts with `~` as a whole component, which is the home.
@@ -123,6 +126,35 @@ pub const InstallPath = struct {
 
 // -----------------------------------------------------------------------------
 // Unit Tests
+
+/// Resolves and frees, for the tests whose allocator fails.
+const TestInstallPath = struct {
+    const Self = @This();
+
+    /// Resolves `template` with a home and a profile set.
+    ///
+    /// - `allocator`: The failing allocator.
+    /// - `os`: The OS it runs on.
+    /// - `template`: The directory from the build.
+    /// - Returns: Allocation errors.
+    fn resolve(allocator: std.mem.Allocator, os: std.Target.Os.Tag, template: []const u8) !void {
+        var environ = std.process.Environ.Map.init(allocator);
+        defer environ.deinit();
+        try environ.put("HOME", "/Users/alice");
+        try environ.put("USERPROFILE", "C:\\Users\\alice");
+        const dir = (try InstallPath.resolve(allocator, os, &environ, template)).?;
+        allocator.free(dir);
+    }
+
+    /// Resolves `template` under a home the caller holds.
+    ///
+    /// - `allocator`: The failing allocator.
+    /// - `template`: The directory from the build.
+    /// - Returns: Allocation errors.
+    fn resolveFrom(allocator: std.mem.Allocator, template: []const u8) !void {
+        allocator.free(try InstallPath.resolveFrom(allocator, "/Users/alice", template));
+    }
+};
 
 test "resolve fills in the home, LOCALAPPDATA and USERPROFILE" {
     const allocator = std.testing.allocator;
@@ -197,42 +229,10 @@ test "resolve answers null without the home it needs" {
 }
 
 test "resolve frees what it allocated when an allocation fails" {
-    // Resolves under an allocator that fails, freeing the directory it gets.
-    const Check = struct {
-        const Self = @This();
-
-        /// Resolves `template` with a home and a profile set.
-        ///
-        /// - `allocator`: The failing allocator.
-        /// - `os`: The OS it runs on.
-        /// - `template`: The directory from the build.
-        /// - Returns: Allocation errors.
-        fn run(allocator: std.mem.Allocator, os: std.Target.Os.Tag, template: []const u8) !void {
-            var environ = std.process.Environ.Map.init(allocator);
-            defer environ.deinit();
-            try environ.put("HOME", "/Users/alice");
-            try environ.put("USERPROFILE", "C:\\Users\\alice");
-            const dir = (try InstallPath.resolve(allocator, os, &environ, template)).?;
-            allocator.free(dir);
-        }
-    };
-    // Resolves under a home the caller holds, likewise.
-    const CheckFrom = struct {
-        const Self = @This();
-
-        /// Resolves `template` under a fixed home.
-        ///
-        /// - `allocator`: The failing allocator.
-        /// - `template`: The directory from the build.
-        /// - Returns: Allocation errors.
-        fn run(allocator: std.mem.Allocator, template: []const u8) !void {
-            allocator.free(try InstallPath.resolveFrom(allocator, "/Users/alice", template));
-        }
-    };
     const allocator = std.testing.allocator;
-    try std.testing.checkAllAllocationFailures(allocator, Check.run, .{ .linux, "~/.local/bin" });
-    try std.testing.checkAllAllocationFailures(allocator, Check.run, .{ .windows, "%LOCALAPPDATA%\\Acme" });
-    try std.testing.checkAllAllocationFailures(allocator, Check.run, .{ .windows, "%USERPROFILE%\\.local\\bin" });
-    try std.testing.checkAllAllocationFailures(allocator, CheckFrom.run, .{"~/.config/acme"});
-    try std.testing.checkAllAllocationFailures(allocator, CheckFrom.run, .{"%LOCALAPPDATA%\\%USERPROFILE%"});
+    try std.testing.checkAllAllocationFailures(allocator, TestInstallPath.resolve, .{ .linux, "~/.local/bin" });
+    try std.testing.checkAllAllocationFailures(allocator, TestInstallPath.resolve, .{ .windows, "%LOCALAPPDATA%\\Acme" });
+    try std.testing.checkAllAllocationFailures(allocator, TestInstallPath.resolve, .{ .windows, "%USERPROFILE%\\.local\\bin" });
+    try std.testing.checkAllAllocationFailures(allocator, TestInstallPath.resolveFrom, .{"~/.config/acme"});
+    try std.testing.checkAllAllocationFailures(allocator, TestInstallPath.resolveFrom, .{"%LOCALAPPDATA%\\%USERPROFILE%"});
 }

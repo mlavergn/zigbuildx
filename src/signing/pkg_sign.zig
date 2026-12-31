@@ -39,7 +39,9 @@ pub const PkgSign = struct {
     /// - Returns: `error.InvalidArguments` on a bad command line, `error.PkgFailed` with the reason logged; allocation errors.
     pub fn command(process_init: std.process.Init, args: []const [:0]const u8) !void {
         const request = Self.parse(process_init.arena.allocator(), args) catch |err| {
-            if (err == error.InvalidArguments) log.err("{s}", .{Self.usage});
+            if (err == error.InvalidArguments) {
+                log.err("{s}", .{Self.usage});
+            }
             return err;
         };
         Self.run(process_init.gpa, process_init.io, process_init.minimal.environ, &request, mod.IpaSign.timestamp_url) catch |err| {
@@ -82,16 +84,22 @@ pub const PkgSign = struct {
         }
 
         var config = if (programs.store.len != 0) try mod.DeveloperIdSign.approve(allocator, io, &programs) else null;
-        defer if (config) |*approved| approved.deinit();
+        defer if (config) |*approved| {
+            approved.deinit();
+        };
         const approved = if (config) |*open| open else null;
         try mod.DeveloperIdSign.signPrograms(allocator, io, &fs, &programs, approved, timestamp);
-        for (programs.files.items) |file| try cwd.setFilePermissions(io, file.out, .executable_file, .{});
+        for (programs.files.items) |file| {
+            try cwd.setFilePermissions(io, file.out, .executable_file, .{});
+        }
 
         const unsigned = try std.Io.Dir.path.join(arena, &.{ stage, "unsigned.pkg" });
         try zigbuildx.packaging.Pkgbuild.build(arena, io, &layout, request.version, stage, unsigned);
         const signed = try std.Io.Dir.path.join(arena, &.{ stage, "signed.pkg" });
         try Self.signPackage(allocator, io, &fs, request, approved, unsigned, signed, timestamp);
-        if (!try zigbuildx.packaging.Pkgbuild.isSigned(arena, io, signed)) return zigcodesign.AppError.fail(error.CliGeneralError, "{s} does not accept the package's signature", .{zigbuildx.packaging.Pkgbuild.pkgutil});
+        if (!try zigbuildx.packaging.Pkgbuild.isSigned(arena, io, signed)) {
+            return zigcodesign.AppError.fail(error.CliGeneralError, "{s} does not accept the package's signature", .{zigbuildx.packaging.Pkgbuild.pkgutil});
+        }
         // Only a package whose signature checks out reaches `out`.
         try cwd.rename(signed, cwd, request.out, io);
     }
@@ -116,7 +124,12 @@ pub const PkgSign = struct {
         const cms = apple.provider();
         var sign = try zigcodesign.command.Sign.init(allocator, io, fs);
         defer sign.deinit();
-        try sign.run(.{ .timestamp_url = timestamp, .timestamp_stall_seconds = mod.IpaSign.stall_seconds, .input_path = unsigned, .output_path = signed }, &loaded, &cms);
+        try sign.run(.{
+            .timestamp_url = timestamp,
+            .timestamp_stall_seconds = mod.IpaSign.stall_seconds,
+            .input_path = unsigned,
+            .output_path = signed,
+        }, &loaded, &cms);
     }
 
     /// Reads the command line: the package's own arguments, then `DeveloperIdSign.parse`'s.
@@ -135,20 +148,32 @@ pub const PkgSign = struct {
                 .{ "--version=", &request.version },
                 .{ "--pkg=", &request.out },
             }) |own| {
-                if (std.mem.startsWith(u8, arg, own[0])) break own;
+                if (std.mem.startsWith(u8, arg, own[0])) {
+                    break own;
+                }
             } else {
                 try rest.append(allocator, arg);
                 continue;
             };
             field[1].* = arg[field[0].len..];
-            if (field[1].len == 0) return error.InvalidArguments;
+            if (field[1].len == 0) {
+                return error.InvalidArguments;
+            }
         }
         request.programs = try mod.DeveloperIdSign.parse(allocator, rest.items);
-        if (request.identifier.len == 0 or request.version.len == 0 or request.out.len == 0) return error.InvalidArguments;
+        if (request.identifier.len == 0 or request.version.len == 0 or request.out.len == 0) {
+            return error.InvalidArguments;
+        }
         const filed = request.programs.certificate.len != 0;
-        if (filed != (request.installer_certificate.len != 0) or filed != (request.installer_key.len != 0)) return error.InvalidArguments;
+        if (filed != (request.installer_certificate.len != 0) or filed != (request.installer_key.len != 0)) {
+            return error.InvalidArguments;
+        }
         // Each is joined to `bin/`, and must stay there.
-        for (request.programs.files.items) |file| if (std.mem.findAny(u8, file.out, "/\\") != null or std.mem.eql(u8, file.out, ".") or std.mem.eql(u8, file.out, "..")) return error.InvalidArguments;
+        for (request.programs.files.items) |file| {
+            if (std.mem.findAny(u8, file.out, "/\\") != null or std.mem.eql(u8, file.out, ".") or std.mem.eql(u8, file.out, "..")) {
+                return error.InvalidArguments;
+            }
+        }
         return request;
     }
 };
@@ -189,7 +214,9 @@ const TestPkg = struct {
             log.warn("expected \"{s}\" in \"{s}\"", .{ reason, text });
             return error.TestUnexpectedResult;
         }
-        for ([_][]const u8{ "tool.pkg", "tool.pkg.stage" }) |name| try std.testing.expectError(error.FileNotFound, place.tmp.dir.access(std.testing.io, name, .{}));
+        for ([_][]const u8{ "tool.pkg", "tool.pkg.stage" }) |name| {
+            try std.testing.expectError(error.FileNotFound, place.tmp.dir.access(std.testing.io, name, .{}));
+        }
     }
 
     /// Expects `tool.pkg` to be signed by the installer identity and hold the program signed by the application one.
@@ -200,7 +227,9 @@ const TestPkg = struct {
         const allocator = place.arena.allocator();
         const io = std.testing.io;
         const checked = try std.process.run(allocator, io, .{ .argv = &.{ zigbuildx.packaging.Pkgbuild.pkgutil, "--check-signature", try place.path("tool.pkg") } });
-        for ([_][]const u8{ "Status: signed", "Developer ID Installer: Example" }) |text| try std.testing.expect(std.mem.find(u8, checked.stdout, text) != null);
+        for ([_][]const u8{ "Status: signed", "Developer ID Installer: Example" }) |text| {
+            try std.testing.expect(std.mem.find(u8, checked.stdout, text) != null);
+        }
         try place.tmp.dir.deleteTree(io, "expanded");
         const expanded = try std.process.run(allocator, io, .{ .argv = &.{ zigbuildx.packaging.Pkgbuild.pkgutil, "--expand-full", try place.path("tool.pkg"), try place.path("expanded") } });
         try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, expanded.term);
@@ -231,11 +260,15 @@ test "pkg signing reads its command line" {
         &.{ "pkg", "--store=a", "--team=b", "--package=x", "--version=1", "--pkg=c", "--in=d", "--identifier=e.f", "--out=.." },
         &.{ "pkg", "--store=a", "--team=b", "--installer-key=k", "--package=x", "--version=1", "--pkg=c", "--in=d", "--identifier=e.f", "--out=g" },
         &.{ "pkg", "--certificate=a", "--key=b", "--package=x", "--version=1", "--pkg=c", "--in=d", "--identifier=e.f", "--out=g" },
-    }) |bad| try std.testing.expectError(error.InvalidArguments, PkgSign.parse(allocator, bad));
+    }) |bad| {
+        try std.testing.expectError(error.InvalidArguments, PkgSign.parse(allocator, bad));
+    }
 }
 
 test "pkg signing with files signs the program and the package, each with its own identity" {
-    if (builtin.os.tag != .macos) return error.SkipZigTest;
+    if (builtin.os.tag != .macos) {
+        return error.SkipZigTest;
+    }
     var place = try mod.TestMacPlace.init();
     defer place.deinit();
     try place.addIdentity("app", .developerIdApplication);
@@ -263,7 +296,9 @@ test "pkg signing with files signs the program and the package, each with its ow
 }
 
 test "pkg signing from a store asks once for both identities, and refuses unapproved or without the installer's" {
-    if (builtin.os.tag != .macos) return error.SkipZigTest;
+    if (builtin.os.tag != .macos) {
+        return error.SkipZigTest;
+    }
     const io = std.testing.io;
     zigcodesign.secrets.zigsecrets.access.TestTouchId.reset();
     defer zigcodesign.secrets.zigsecrets.access.TestTouchId.reset();

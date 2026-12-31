@@ -59,8 +59,8 @@ imported from other projects' `build.zig` instead of copied into each one.
 - `make cross`: compiles the suite and the host tool for x86_64 and aarch64
   Windows and Linux, without running them.
 - `format`, `lint` and `validate` come from `../styleguide/Makefile.in`, so
-  they need that sibling checkout. `make lint` runs `zlint -c ../styleguide
-  --deny-warnings` over `build.zig` and `ZIG_DIRS`
+  they need that sibling checkout. `make lint` runs `zlint -c
+  ../styleguide/zlint.json -S --deny-warnings` over `build.zig` and `ZIG_DIRS`
   (default `src cli web`; only `src/` exists). Add new source roots to
   `ZIG_DIRS`.
 - `make signing`: the signing tool's tests (`src/signing/`),
@@ -357,6 +357,10 @@ additions to ZIGSTYLE:
   `useless-error-return` refuses the error union.
 - **Never disable a zlint rule** to pass `make lint`: fix the code. Which rules
   apply is the owner's call.
+- **A returned struct names its type** (`return Self{ … }`, never
+  `return .{ … }`), which zlint's `explicit-struct-return` checks, so no
+  function returns an anonymous struct: it gets a named one, above the primary
+  struct or, for a test helper, below the divider.
 - **A test helper reports a mismatch with `log.warn`**, as `no-print` refuses
   `std.debug.print` outside a `test` block.
 - **Enums and unions open with `const Self = @This();` too** (C.1.a), used or
@@ -386,6 +390,8 @@ additions to ZIGSTYLE:
 - **Test helpers live on a `Test…` struct** (C.1.a, C.1.d) below the
   `// Unit Tests` divider (`TestVendor.extract`), never as free functions; one
   that two files' tests share has a file of its own (`TestMacPlace`).
+  `TestLazyImport` alone nests its structs, against B.2.a: it copies the shape
+  of the build runner's generated package table.
 - **`// SAFETY:`** above every `undefined` field, saying what populates it.
 - **No `deinit` on a struct that owns nothing** (D.2.a): `Sync` and `Stage`
   allocate from their caller's arena (the build's), so a `deinit` would be
@@ -494,7 +500,10 @@ additions to ZIGSTYLE:
   fetch warns and never fails the build; anything moved exits 1.
 - **Sibling refs (`Sibling.ref`):** a `../x` may set `.branch` or `.tag`,
   in the root's manifest or a sibling's; `.sha` there is refused (only a
-  worktree is frozen at a SHA). `pinOf` refuses an empty value or one
+  worktree is frozen at a SHA; `Sync.failSha`), as it is on every root `.path`
+  under `cloneMissing`, `deps/x` included, which makes no worktree: ignoring it
+  built another commit than the manifest names. A pin under a sibling's own
+  `deps/` is that package's worktree, and is skipped. `pinOf` refuses an empty value or one
   starting with `-`, which git could read as an option (`git checkout
   <branch>` takes it bare). Either is cloned at it (`git clone
   --branch`; a tag leaves HEAD detached). In develop mode a `.branch` is
@@ -519,7 +528,8 @@ additions to ZIGSTYLE:
   with a warning): a `.clone` is cloned into
   `.zig-cache/zigbuildx-dist/clones/<base>-<wyhash of URL>` (fetched on a
   later run), its ref resolved (`refs/tags/<t>`, `refs/remotes/origin/<b>`,
-  or `origin/HEAD`), the commit exported (`Git.archive`, extracted with
+  or with no ref the branch `Git.remoteHead` asks the remote for, since a fetch
+  never moves the kept clone's `origin/HEAD`), the commit exported (`Git.archive`, extracted with
   `std.tar` in process); an `.archive` is unpacked by `ZipArchive`. Depth
   first (`stage`; `State.visiting` refuses a cycle): each export's manifest
   has its own siblings rewritten (`ZonEdit`), `zig fetch <dir>` hashes it,
@@ -582,8 +592,13 @@ additions to ZIGSTYLE:
   export (it fetches without running `build()`, lazy dependencies included,
   into the export's `zig-pkg/`), the marker `.zigbuildx-vendor` (ZON: Zig
   version, the root's zigbuildx `.hash`, the commit, each sibling's label;
-  a label names `origin` with its credentials removed,
-  `Stage.withoutCredentials`, since a token in a remote URL would ship),
+  a label names `origin`, else the `.clone`, or the `.archive`, with its
+  credentials removed, `Stage.withoutCredentials`, since a token in a URL would
+  ship; for the same reason an archive's stamp is not exported, and
+  `Stage.scrubbed` removes them from the `.clone` and `.archive` URLs of each
+  staged manifest, and from the export's own once everything is fetched, its
+  `.url`s included; a sibling's `.url` keeps them, as Zig has yet to fetch it
+  when the sibling is hashed),
   and the proof: `zig build` in the export with a global cache whose `p/`
   is emptied first and must still be empty after (packages live only in
   `p/`; the rest of the cache is kept at `.zig-cache/zigbuildx-vendor/
@@ -750,7 +765,10 @@ additions to ZIGSTYLE:
   ZON strings may hold any byte (`\x00`), so every field refuses control
   characters, the description all but line breaks and tabs: a NUL ends an
   `.rpm` header string early. `File.isContainedPath` refuses them in paths
-  too. `product_name` and `product_bundle_identifier` (Xcode's
+  too. `mdns_service` and `mdns_service_migrate` are only checked
+  (`isServiceType`: RFC 6763's `_name._tcp` or `_udp`, the name as RFC 6335
+  has it) and handed over by `Package.readInfo`; nothing here advertises.
+  `product_name` and `product_bundle_identifier` (Xcode's
   `PRODUCT_NAME` and `PRODUCT_BUNDLE_IDENTIFIER`, empty unless set, checked
   by `App`'s own checks) let `build()` name its `AppBundle` from
   `package.zon`: `Package.readInfo` runs the same `loadInfo` as `add`
@@ -1111,7 +1129,11 @@ additions to ZIGSTYLE:
   `127.0.0.1` (port 0 lets the OS pick), prints the URL, then opens it
   (`open`, `xdg-open`, `cmd /c start`; a failure only warns) and serves until
   interrupted: GET and HEAD, one response per connection, `application/wasm`
-  for `.wasm`. `sitePath` never percent-decodes a target and refuses an
+  for `.wasm`. Each connection is a task of its own (`std.Io.Group`), since a
+  browser opens some it never uses, and one that sends nothing would hold up the
+  rest. A request whose `Host` is not `127.0.0.1` or `localhost` gets a 421
+  (`isLoopbackHost`), or a web page whose name is made to resolve here (DNS
+  rebinding) could read the docs, private source included. `sitePath` never percent-decodes a target and refuses an
   absolute path, `..`, a backslash or a colon, so no request leaves the site.
 
 ## Project-state heads-ups
@@ -1158,7 +1180,14 @@ additions to ZIGSTYLE:
 - **rpm 6 refuses unsigned packages** (`%_pkgverify_level` is `all`):
   `rpm -i` fails with "no signature" unless given `--nosignature`, while
   `dnf install ./x.rpm` warns and installs. Signing stays a packager's.
-- **Compatibility:** 8.4.0's `Xcode.init` and `Android.init` return the handle,
+- **Compatibility:** 8.5.0 adds `package.zon`'s `mdns_service` and
+  `mdns_service_migrate`, and the host tool's `ipa`, `package` and
+  `install-user` commands log as `zigbuildx_ipa_run`, `zigbuildx_package_run`
+  and `zigbuildx_user_install_run`, after their files. `cloneMissing` refuses a
+  `.sha`, which it ignored, so a consumer that has one names a `.tag` or
+  `.branch` instead; a distribution build with no ref follows a default branch
+  the remote changed; and `docs-serve` answers only for `127.0.0.1` and
+  `localhost`. Nothing else changes. 8.4.0's `Xcode.init` and `Android.init` return the handle,
   not an error union, so a consumer drops the `try` (`Xcode.initFor` keeps
   its own). It expands `$(AppIdentifierPrefix)`,
   `$(TeamIdentifier)` and `$(CFBundleIdentifier)` in `IpaSigning.entitlements`,

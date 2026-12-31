@@ -25,7 +25,9 @@ pub const DeveloperIdSign = struct {
     /// - Returns: `error.InvalidArguments` on a bad command line, `error.DeveloperIdFailed` with the reason logged; allocation errors.
     pub fn command(process_init: std.process.Init, args: []const [:0]const u8) !void {
         const request = Self.parse(process_init.arena.allocator(), args) catch |err| {
-            if (err == error.InvalidArguments) log.err("{s}", .{Self.usage});
+            if (err == error.InvalidArguments) {
+                log.err("{s}", .{Self.usage});
+            }
             return err;
         };
         Self.run(process_init.gpa, process_init.io, process_init.minimal.environ, &request, mod.IpaSign.timestamp_url) catch |err| {
@@ -45,7 +47,9 @@ pub const DeveloperIdSign = struct {
     pub fn expectPrograms(allocator: std.mem.Allocator, io: std.Io, fs: *const zigcodesign.fs.FileSystem, request: *const zigbuildx.packaging.DeveloperIdRequest) !void {
         for (request.files.items) |file| {
             try Self.expectMacProgram(allocator, io, fs, file.in);
-            if (file.entitlements.len != 0) try mod.IpaSign.expectEntitlements(allocator, fs, file.entitlements);
+            if (file.entitlements.len != 0) {
+                try mod.IpaSign.expectEntitlements(allocator, fs, file.entitlements);
+            }
         }
     }
 
@@ -59,7 +63,9 @@ pub const DeveloperIdSign = struct {
         // What zigsecrets keeps the token under; one it opens covers this team alone.
         const subject = try std.mem.concat(allocator, u8, &.{ zigcodesign.secrets.zigsecrets.signing.SigningToken.mac_prefix, request.team });
         defer allocator.free(subject);
-        if (zigcodesign.secrets.zigsecrets.signing.SigningToken.macTeam(subject) == null) return zigcodesign.AppError.fail(error.SecretsStore, "\"{s}\" is not an Apple team ID (10 of A-Z and 0-9)", .{request.team});
+        if (zigcodesign.secrets.zigsecrets.signing.SigningToken.macTeam(subject) == null) {
+            return zigcodesign.AppError.fail(error.SecretsStore, "\"{s}\" is not an Apple team ID (10 of A-Z and 0-9)", .{request.team});
+        }
         return zigcodesign.secrets.SecretsConfig.forApp(allocator, io, request.store, subject, .sign);
     }
 
@@ -88,7 +94,13 @@ pub const DeveloperIdSign = struct {
                 .code_signature_flags = &.{"runtime"},
                 .entitlements_xml_file = if (file.entitlements.len != 0) file.entitlements else null,
             }};
-            try sign.run(.{ .paths = &paths, .timestamp_url = timestamp, .timestamp_stall_seconds = mod.IpaSign.stall_seconds, .input_path = file.in, .output_path = file.out }, &loaded, &cms);
+            try sign.run(.{
+                .paths = &paths,
+                .timestamp_url = timestamp,
+                .timestamp_stall_seconds = mod.IpaSign.stall_seconds,
+                .input_path = file.in,
+                .output_path = file.out,
+            }, &loaded, &cms);
         }
     }
 
@@ -116,7 +128,8 @@ pub const DeveloperIdSign = struct {
         }
         var loaded = try zigcodesign.certificate.LoadedIdentity.init(allocator, io, certificates);
         errdefer loaded.deinit();
-        try mod.IpaSign.expectIdentity(allocator, &loaded, certificates, if (config != null) "the store's key" else key, zigcodesign.Clock.unixSeconds(io));
+        const key_name = if (config != null) "the store's key" else key;
+        try mod.IpaSign.expectIdentity(allocator, &loaded, certificates, key_name, zigcodesign.Clock.unixSeconds(io));
         try Self.expectKind(allocator, certificates.certs.items[0], kind);
         return loaded;
     }
@@ -133,18 +146,24 @@ pub const DeveloperIdSign = struct {
             const split = std.mem.findScalar(u8, arg, '=') orelse return error.InvalidArguments;
             const name = arg[0..split];
             const value = arg[split + 1 ..];
-            if (value.len == 0) return error.InvalidArguments;
+            if (value.len == 0) {
+                return error.InvalidArguments;
+            }
             if (open) |*file| {
                 if (std.mem.eql(u8, name, "--identifier")) {
                     file.identifier = value;
                 } else if (std.mem.eql(u8, name, "--entitlements")) {
                     file.entitlements = value;
                 } else if (std.mem.eql(u8, name, "--out")) {
-                    if (file.identifier.len == 0) return error.InvalidArguments;
+                    if (file.identifier.len == 0) {
+                        return error.InvalidArguments;
+                    }
                     file.out = value;
                     try request.files.append(allocator, file.*);
                     open = null;
-                } else return error.InvalidArguments;
+                } else {
+                    return error.InvalidArguments;
+                }
             } else if (std.mem.eql(u8, name, "--in")) {
                 open = .{ .in = value };
             } else if (std.mem.eql(u8, name, "--store")) {
@@ -155,13 +174,19 @@ pub const DeveloperIdSign = struct {
                 request.certificate = value;
             } else if (std.mem.eql(u8, name, "--key")) {
                 request.key = value;
-            } else return error.InvalidArguments;
+            } else {
+                return error.InvalidArguments;
+            }
         }
-        if (open != null or request.files.items.len == 0) return error.InvalidArguments;
+        if (open != null or request.files.items.len == 0) {
+            return error.InvalidArguments;
+        }
         const stored = request.store.len != 0 and request.team.len != 0;
         const filed = request.certificate.len != 0 and request.key.len != 0;
         const mixed = (request.store.len != 0 or request.team.len != 0) and (request.certificate.len != 0 or request.key.len != 0);
-        if (mixed or (!stored and !filed)) return error.InvalidArguments;
+        if (mixed or (!stored and !filed)) {
+            return error.InvalidArguments;
+        }
         return request;
     }
 
@@ -178,8 +203,11 @@ pub const DeveloperIdSign = struct {
         defer fs.deinit();
         try Self.expectPrograms(allocator, io, &fs, request);
         var config = if (request.store.len != 0) try Self.approve(allocator, io, request) else null;
-        defer if (config) |*approved| approved.deinit();
-        try Self.signPrograms(allocator, io, &fs, request, if (config) |*approved| approved else null, timestamp);
+        defer if (config) |*approved| {
+            approved.deinit();
+        };
+        const approved_config: ?*const zigcodesign.secrets.SecretsConfig = if (config) |*approved| approved else null;
+        try Self.signPrograms(allocator, io, &fs, request, approved_config, timestamp);
     }
 
     /// Fails unless a file is a macOS program.
@@ -192,7 +220,13 @@ pub const DeveloperIdSign = struct {
     fn expectMacProgram(allocator: std.mem.Allocator, io: std.Io, fs: *const zigcodesign.fs.FileSystem, path: []const u8) !void {
         var target = try zigcodesign.secrets.KindResolver.inspect(allocator, io, fs, path);
         defer target.deinit();
-        if (target.path_type == .machO) if (target.platform) |platform| if (platform == .MACOS) return;
+        if (target.path_type == .machO) {
+            if (target.platform) |platform| {
+                if (platform == .MACOS) {
+                    return;
+                }
+            }
+        }
         return zigcodesign.AppError.fail(error.CliGeneralError, "{s} is not a macOS program", .{std.Io.Dir.path.basename(path)});
     }
 
@@ -206,9 +240,12 @@ pub const DeveloperIdSign = struct {
         var certificate = try zigcodesign.certificate.AppleCertificate.init(allocator, der);
         defer certificate.deinit();
         const profile = try certificate.appleGuessProfile();
-        if (profile == kind) return;
+        if (profile == kind) {
+            return;
+        }
         const wanted = if (kind == .developerIdInstaller) "Installer" else "Application";
-        return zigcodesign.AppError.fail(error.CliGeneralError, "the certificate is not a Developer ID {s} one ({s})", .{ wanted, if (profile) |known| known.name() else "not one of Apple's kinds" });
+        const found = if (profile) |known| known.name() else "not one of Apple's kinds";
+        return zigcodesign.AppError.fail(error.CliGeneralError, "the certificate is not a Developer ID {s} one ({s})", .{ wanted, found });
     }
 };
 
@@ -229,7 +266,12 @@ const TestDeveloperId = struct {
     fn sign(place: *mod.TestMacPlace, identity: zigbuildx.packaging.DeveloperIdRequest, name: []const u8, entitlements: []const u8) !void {
         var request = identity;
         request.files = .empty;
-        try request.files.append(place.arena.allocator(), .{ .in = try place.path(name), .identifier = "com.example.tool", .entitlements = entitlements, .out = try place.path("signed") });
+        try request.files.append(place.arena.allocator(), .{
+            .in = try place.path(name),
+            .identifier = "com.example.tool",
+            .entitlements = entitlements,
+            .out = try place.path("signed"),
+        });
         try DeveloperIdSign.run(std.testing.allocator, std.testing.io, .{ .block = .empty }, &request, "none");
     }
 
@@ -277,7 +319,9 @@ test "developer id signing reads its command line" {
         &.{ "developer-id", "--store=a", "--team=b", "--in=one", "--identifier=", "--out=1" },
         &.{ "developer-id", "--store=a", "--team=b", "--out=1" },
         &.{ "developer-id", "--store=a", "--team=b", "--in=one", "--identifier=a.b", "--out=1", "--force" },
-    }) |bad| try std.testing.expectError(error.InvalidArguments, DeveloperIdSign.parse(allocator, bad));
+    }) |bad| {
+        try std.testing.expectError(error.InvalidArguments, DeveloperIdSign.parse(allocator, bad));
+    }
 }
 
 test "developer id signing with files takes a DER or PEM certificate, and turns on the hardened runtime" {
@@ -291,7 +335,9 @@ test "developer id signing with files takes a DER or PEM certificate, and turns 
         const identity = zigbuildx.packaging.DeveloperIdRequest{ .certificate = try place.path(certificate), .key = try place.path("id.key.pem") };
         try TestDeveloperId.sign(&place, identity, "tool", try place.path("tool.entitlements"));
         const signed = try place.tmp.dir.readFileAlloc(io, "signed", place.arena.allocator(), std.Io.Limit.unlimited);
-        for ([_][]const u8{ "Developer ID Application: Example", "com.example.tool", "com.example.marker" }) |text| try std.testing.expect(std.mem.find(u8, signed, text) != null);
+        for ([_][]const u8{ "Developer ID Application: Example", "com.example.tool", "com.example.marker" }) |text| {
+            try std.testing.expect(std.mem.find(u8, signed, text) != null);
+        }
         // The code directory: its magic, length and version, then its flags; the runtime's is 0x10000, and ad hoc's 0x2.
         const directory = std.mem.find(u8, signed, "\xfa\xde\x0c\x02").?;
         try std.testing.expectEqual(0x10000, std.mem.readInt(u32, signed[directory + 12 ..][0..4], .big));
@@ -299,7 +345,9 @@ test "developer id signing with files takes a DER or PEM certificate, and turns 
     // One file holding both, however it is named for each.
     const both = try std.mem.concat(place.arena.allocator(), u8, &.{ try place.tmp.dir.readFileAlloc(io, "id.key.pem", place.arena.allocator(), std.Io.Limit.unlimited), "\n", try place.tmp.dir.readFileAlloc(io, "id.pem", place.arena.allocator(), std.Io.Limit.unlimited) });
     try place.tmp.dir.writeFile(io, .{ .sub_path = "both.pem", .data = both });
-    for ([_][]const u8{ "both.pem", "./both.pem" }) |key| try TestDeveloperId.sign(&place, .{ .certificate = try place.path("both.pem"), .key = try std.mem.concat(place.arena.allocator(), u8, &.{ place.root, "/", key }) }, "tool", "");
+    for ([_][]const u8{ "both.pem", "./both.pem" }) |key| {
+        try TestDeveloperId.sign(&place, .{ .certificate = try place.path("both.pem"), .key = try std.mem.concat(place.arena.allocator(), u8, &.{ place.root, "/", key }) }, "tool", "");
+    }
     // The program itself is as it was.
     try std.testing.expectEqualSlices(u8, before, try place.tmp.dir.readFileAlloc(io, "tool", place.arena.allocator(), std.Io.Limit.unlimited));
 }
@@ -354,7 +402,9 @@ test "developer id signing from a store asks once, and refuses unapproved, with 
     // Two programs, one approval.
     try place.addProgram("second", .MACOS);
     var request = identity;
-    for ([_][2][]const u8{ .{ "tool", "one" }, .{ "second", "two" } }) |names| try request.files.append(allocator, .{ .in = try place.path(names[0]), .identifier = "com.example.tool", .out = try place.path(names[1]) });
+    for ([_][2][]const u8{ .{ "tool", "one" }, .{ "second", "two" } }) |names| {
+        try request.files.append(allocator, .{ .in = try place.path(names[0]), .identifier = "com.example.tool", .out = try place.path(names[1]) });
+    }
     try DeveloperIdSign.run(std.testing.allocator, io, .{ .block = .empty }, &request, "none");
     try std.testing.expectEqual(1, zigcodesign.secrets.zigsecrets.access.TestTouchId.asked);
     // Asked whatever was unlocked.

@@ -34,16 +34,22 @@ pub const PkgLayout = struct {
     /// - `identifier`: The identifier.
     /// - Returns: The layout, borrowing it; null unless it is three parts of letters, digits and `-`, each starting with a letter or digit, and at most `max_identifier_bytes`.
     pub fn parse(identifier: []const u8) ?Self {
-        if (identifier.len > Self.max_identifier_bytes) return null;
+        if (identifier.len > Self.max_identifier_bytes) {
+            return null;
+        }
         // SAFETY: the loop fills all three, or returns.
         var parts: [3][]const u8 = undefined;
         var split = std.mem.splitScalar(u8, identifier, '.');
         for (&parts) |*part| {
             part.* = split.next() orelse return null;
-            if (!Self.isValidPart(part.*)) return null;
+            if (!Self.isValidPart(part.*)) {
+                return null;
+            }
         }
-        if (split.next() != null) return null;
-        return .{ .identifier = identifier, .organization = parts[1], .name = parts[2] };
+        if (split.next() != null) {
+            return null;
+        }
+        return Self{ .identifier = identifier, .organization = parts[1], .name = parts[2] };
     }
 
     /// Returns the directory the package installs to.
@@ -74,8 +80,14 @@ pub const PkgLayout = struct {
     /// - `part`: The part.
     /// - Returns: `true` for letters, digits and `-`, starting with a letter or digit.
     fn isValidPart(part: []const u8) bool {
-        if (part.len == 0 or part[0] == '-') return false;
-        for (part) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '-') return false;
+        if (part.len == 0 or part[0] == '-') {
+            return false;
+        }
+        for (part) |byte| {
+            if (!std.ascii.isAlphanumeric(byte) and byte != '-') {
+                return false;
+            }
+        }
         return true;
     }
 };
@@ -103,7 +115,9 @@ test "fill leaves no variable in any script" {
     for ([_][]const u8{ PkgLayout.preinstall, PkgLayout.postinstall, PkgLayout.uninstall }) |template| {
         const script = try layout.fill(allocator, template);
         try std.testing.expect(std.mem.startsWith(u8, script, "#!/bin/bash\n"));
-        for ([_][]const u8{ "{location}", "{name}", "{identifier}" }) |variable| try std.testing.expect(std.mem.find(u8, script, variable) == null);
+        for ([_][]const u8{ "{location}", "{name}", "{identifier}" }) |variable| {
+            try std.testing.expect(std.mem.find(u8, script, variable) == null);
+        }
     }
     try std.testing.expect(std.mem.find(u8, try layout.fill(allocator, PkgLayout.postinstall), "echo \"/usr/local/example/tool/bin\" > \"/etc/paths.d/tool\"\n") != null);
     const uninstall = try layout.fill(allocator, PkgLayout.uninstall);

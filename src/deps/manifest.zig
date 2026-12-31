@@ -25,10 +25,14 @@ pub const Manifest = struct {
     pub fn parse(allocator: std.mem.Allocator, source: [:0]const u8) !Self {
         var ast = try std.zig.Ast.parse(allocator, source, .{ .mode = .zon });
         defer ast.deinit(allocator);
-        if (ast.errors.len > 0) return error.InvalidManifest;
+        if (ast.errors.len > 0) {
+            return error.InvalidManifest;
+        }
         const zoir = try std.zig.ZonGen.generate(allocator, ast, .{});
         defer zoir.deinit(allocator);
-        if (zoir.hasCompileErrors()) return error.InvalidManifest;
+        if (zoir.hasCompileErrors()) {
+            return error.InvalidManifest;
+        }
         const top = switch (std.zig.Zoir.Node.Index.root.get(&zoir)) {
             .struct_literal => |fields| fields,
             else => return error.InvalidManifest,
@@ -78,13 +82,17 @@ pub const Manifest = struct {
                 const text = switch (fields.vals.at(@intCast(j)).get(zoir)) {
                     .string_literal => |text| text,
                     .true => {
-                        if (std.mem.eql(u8, key.get(zoir), "lazy")) entry.lazy = true;
+                        if (std.mem.eql(u8, key.get(zoir), "lazy")) {
+                            entry.lazy = true;
+                        }
                         continue;
                     },
                     else => continue,
                 };
                 inline for (.{ "url", "hash", "path", "clone", "archive", "checkout", "sha", "tag", "branch" }) |field| {
-                    if (std.mem.eql(u8, key.get(zoir), field)) @field(entry, field) = try allocator.dupe(u8, text);
+                    if (std.mem.eql(u8, key.get(zoir), field)) {
+                        @field(entry, field) = try allocator.dupe(u8, text);
+                    }
                 }
             }
         }

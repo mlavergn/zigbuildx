@@ -81,18 +81,24 @@ pub const Deb = struct {
         w.print("Package: {s}\nVersion: {s}\nArchitecture: {s}\nMaintainer: {s}\nInstalled-Size: {d}\n", .{ info.name, version, deb_arch, info.maintainer, (installed + 1023) / 1024 }) catch return error.OutOfMemory;
         if (info.deb_depends.len != 0) {
             w.writeAll("Depends: ") catch return error.OutOfMemory;
-            for (info.deb_depends, 0..) |depend, i| w.print("{s}{s}", .{ if (i == 0) "" else ", ", std.mem.trim(u8, depend, " \t") }) catch return error.OutOfMemory;
+            for (info.deb_depends, 0..) |depend, i| {
+                const separator = if (i == 0) "" else ", ";
+                w.print("{s}{s}", .{ separator, std.mem.trim(u8, depend, " \t") }) catch return error.OutOfMemory;
+            }
             w.writeByte('\n') catch return error.OutOfMemory;
         }
         w.writeAll("Section: misc\nPriority: optional\n") catch return error.OutOfMemory;
-        if (info.homepage.len != 0) w.print("Homepage: {s}\n", .{info.homepage}) catch return error.OutOfMemory;
+        if (info.homepage.len != 0) {
+            w.print("Homepage: {s}\n", .{info.homepage}) catch return error.OutOfMemory;
+        }
         w.print("Description: {s}\n", .{info.summary}) catch return error.OutOfMemory;
         if (!std.mem.eql(u8, info.description, info.summary)) {
             // The extended description: each line indented one space, a blank line as ` .`.
             var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, info.description, "\r\n"), '\n');
             while (lines.next()) |raw| {
                 const line = std.mem.trimEnd(u8, raw, "\r \t");
-                w.print(" {s}\n", .{if (line.len == 0) "." else line}) catch return error.OutOfMemory;
+                const written = if (line.len == 0) "." else line;
+                w.print(" {s}\n", .{written}) catch return error.OutOfMemory;
             }
         }
         return text.toOwnedSlice();
@@ -106,7 +112,9 @@ pub const Deb = struct {
     fn md5sums(allocator: std.mem.Allocator, payload: *const mod.Payload) ![]u8 {
         var text = std.Io.Writer.Allocating.init(allocator);
         for (payload.entries) |entry| {
-            if (entry.is_directory) continue;
+            if (entry.is_directory) {
+                continue;
+            }
             var digest: [std.crypto.hash.Md5.digest_length]u8 = undefined;
             std.crypto.hash.Md5.hash(entry.bytes, &digest, .{});
             text.writer.print("{x}  {s}\n", .{ &digest, entry.path }) catch return error.OutOfMemory;
@@ -158,12 +166,23 @@ pub const Deb = struct {
         std.debug.assert(name.len <= max_member_name);
         try writer.print("{s: <16}{s: <12}{s: <6}{s: <6}{s: <8}{d: <10}`\n", .{ name, "0", "0", "0", "100644", data.len });
         try writer.writeAll(data);
-        if (data.len % 2 == 1) try writer.writeByte('\n');
+        if (data.len % 2 == 1) {
+            try writer.writeByte('\n');
+        }
     }
 };
 
 // -----------------------------------------------------------------------------
 // Unit Tests
+
+/// An `ar` archive's members, as `TestDeb.members` reads them.
+const ArMembers = struct {
+    const Self = @This();
+    /// Their names, in order.
+    names: [][]const u8,
+    /// Their contents, in the same order.
+    datas: [][]const u8,
+};
 
 /// Reads a `.deb` back.
 const TestDeb = struct {
@@ -174,20 +193,24 @@ const TestDeb = struct {
     /// - `allocator`: Allocator for the lists.
     /// - `bytes`: The archive.
     /// - Returns: The names and contents, in order; `error.InvalidArchive` when it is not one.
-    fn members(allocator: std.mem.Allocator, bytes: []const u8) !struct { names: [][]const u8, datas: [][]const u8 } {
-        if (!std.mem.startsWith(u8, bytes, Deb.ar_magic)) return error.InvalidArchive;
+    fn members(allocator: std.mem.Allocator, bytes: []const u8) !ArMembers {
+        if (!std.mem.startsWith(u8, bytes, Deb.ar_magic)) {
+            return error.InvalidArchive;
+        }
         var names: std.ArrayList([]const u8) = .empty;
         var datas: std.ArrayList([]const u8) = .empty;
         var at: usize = Deb.ar_magic.len;
         while (at < bytes.len) {
             const header = bytes[at..][0..60];
-            if (!std.mem.eql(u8, header[58..60], "`\n")) return error.InvalidArchive;
+            if (!std.mem.eql(u8, header[58..60], "`\n")) {
+                return error.InvalidArchive;
+            }
             const size = try std.fmt.parseInt(usize, std.mem.trim(u8, header[48..58], " "), 10);
             try names.append(allocator, std.mem.trim(u8, header[0..16], " "));
             try datas.append(allocator, bytes[at + 60 ..][0..size]);
             at += 60 + size + size % 2;
         }
-        return .{ .names = names.items, .datas = datas.items };
+        return ArMembers{ .names = names.items, .datas = datas.items };
     }
 
     /// Lists a `.tar.gz`'s entries as `<name> <mode octal>` lines, each file followed by its contents.
@@ -228,7 +251,11 @@ test "arch names Debian's architectures" {
     };
     for (cases) |case| {
         const target = try std.zig.system.resolveTargetQuery(std.testing.io, case[0]);
-        if (case[1]) |want| try std.testing.expectEqualStrings(want, Deb.arch(target).?) else try std.testing.expectEqual(null, Deb.arch(target));
+        if (case[1]) |want| {
+            try std.testing.expectEqualStrings(want, Deb.arch(target).?);
+        } else {
+            try std.testing.expectEqual(null, Deb.arch(target));
+        }
     }
 }
 

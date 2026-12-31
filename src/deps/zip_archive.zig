@@ -80,7 +80,9 @@ pub const ZipArchive = struct {
         try Self.download(allocator, io, url, zip_path);
         const top = try Self.extract(allocator, io, zip_path, files);
         const build_zig = try std.Io.Dir.path.join(allocator, &.{ top, "build.zig" });
-        if (!try zigbuildx.core.File.exists(io, build_zig)) try cwd.writeFile(io, .{ .sub_path = build_zig, .data = Self.stub_build_zig });
+        if (!try zigbuildx.core.File.exists(io, build_zig)) {
+            try cwd.writeFile(io, .{ .sub_path = build_zig, .data = Self.stub_build_zig });
+        }
         const stamp = try std.Io.Dir.path.join(allocator, &.{ top, stamp_name });
         try cwd.writeFile(io, .{ .sub_path = stamp, .data = try allocator.print("{s}\n", .{url}) });
         try zigbuildx.core.File.createParentDir(io, dest);
@@ -92,7 +94,9 @@ pub const ZipArchive = struct {
             else => return err,
         };
         cwd.rename(top, cwd, dest, io) catch |err| {
-            if (replaced) cwd.rename(previous, cwd, dest, io) catch |restore_err| log.warn("cannot restore {s} [{any}]", .{ dest, restore_err });
+            if (replaced) {
+                cwd.rename(previous, cwd, dest, io) catch |restore_err| log.warn("cannot restore {s} [{any}]", .{ dest, restore_err });
+            }
             return err;
         };
         log.info("unpacked {s} into {s}", .{ url, dest });
@@ -116,7 +120,9 @@ pub const ZipArchive = struct {
         var child = try std.process.spawn(io, .{ .argv = &.{ "curl", "--fail", "--location", "--silent", "--show-error", "--connect-timeout", Self.connect_timeout_seconds, "--output", path, "--url", url } });
         const term = try child.wait(io);
         switch (term) {
-            .exited => |code| if (code == 0) return,
+            .exited => |code| if (code == 0) {
+                return;
+            },
             else => {},
         }
         // Returned, not logged as an error: the caller names the archive in its message.
@@ -144,14 +150,20 @@ pub const ZipArchive = struct {
         var name_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
         while (try entries.next()) |entry| {
             const name = try entry.getFilename(&reader, &name_buffer, .{ .allow_backslashes = true });
-            if (std.mem.findScalar(u8, name, ':') != null) return error.ArchiveBadFilename;
+            if (std.mem.findScalar(u8, name, ':') != null) {
+                return error.ArchiveBadFilename;
+            }
         }
         var out = try cwd.openDir(io, dir, .{});
         defer out.close(io);
         var diagnostics: std.zip.Diagnostics = .{ .allocator = allocator };
         try std.zip.extract(out, &reader, .{ .allow_backslashes = true, .diagnostics = &diagnostics });
-        if (!diagnostics.saw_first_file) return error.ArchiveEmpty;
-        if (diagnostics.root_dir.len == 0) return dir;
+        if (!diagnostics.saw_first_file) {
+            return error.ArchiveEmpty;
+        }
+        if (diagnostics.root_dir.len == 0) {
+            return dir;
+        }
         return std.Io.Dir.path.join(allocator, &.{ dir, diagnostics.root_dir });
     }
 };
@@ -173,7 +185,9 @@ const TestZip = struct {
     fn write(allocator: std.mem.Allocator, tmp: *std.testing.TmpDir, name: []const u8, entries: []const [2][]const u8) ![]const u8 {
         var zip = zigbuildx.testing.ZipBuilder.init(allocator);
         defer zip.deinit();
-        for (entries) |entry| try zip.addStored(entry[0], entry[1]);
+        for (entries) |entry| {
+            try zip.addStored(entry[0], entry[1]);
+        }
         try tmp.dir.writeFile(std.testing.io, .{ .sub_path = name, .data = try zip.finish() });
         const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
         return allocator.print("{s}{s}/{s}", .{ ZipArchive.file_scheme, root, name });

@@ -32,7 +32,12 @@ pub const TestTree = struct {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         errdefer arena.deinit();
         const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", arena.allocator());
-        return .{ .arena = arena, .io = std.testing.io, .tmp = tmp, .root = root };
+        return Self{
+            .arena = arena,
+            .io = std.testing.io,
+            .tmp = tmp,
+            .root = root,
+        };
     }
 
     /// Removes the scratch tree.
@@ -167,7 +172,9 @@ pub const TestTree = struct {
     pub fn zip(self: *Self, sub: []const u8, entries: []const [2][]const u8) ![]const u8 {
         var archive = mod.ZipBuilder.init(self.allocator());
         defer archive.deinit();
-        for (entries) |entry| try archive.addStored(entry[0], entry[1]);
+        for (entries) |entry| {
+            try archive.addStored(entry[0], entry[1]);
+        }
         try self.write(sub, try archive.finish());
         return self.allocator().print("file://{s}", .{try self.path(sub)});
     }

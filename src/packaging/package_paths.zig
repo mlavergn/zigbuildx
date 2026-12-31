@@ -39,7 +39,9 @@ pub const PackagePaths = struct {
     /// - Returns: The message, or null when nothing is wrong; allocation errors.
     pub fn problem(self: *const Self, allocator: std.mem.Allocator, file_name: []const u8) !?[]u8 {
         for ([_]struct { []const u8, []const u8 }{ .{ "bin", self.bin }, .{ "config", self.config }, .{ "cache", self.cache } }) |field| {
-            if (field[1].len == 0 or Self.isTemplate(field[1])) continue;
+            if (field[1].len == 0 or Self.isTemplate(field[1])) {
+                continue;
+            }
             return try allocator.print("{s}: paths.{s} \"{s}\" must start with ~/, use / with no empty, . or .. part, hold no \\ : or control character, and name only {s} and {s}", .{ file_name, field[0], field[1], slug_token, name_token });
         }
         return null;
@@ -60,10 +62,12 @@ pub const PackagePaths = struct {
         // One pass over the template, so a value that holds a token is written as it is.
         while (rest.len != 0) {
             if (Self.tokenAt(rest)) |token| {
-                try text.appendSlice(allocator, if (std.mem.eql(u8, token, slug_token)) slug else name);
+                const value = if (std.mem.eql(u8, token, slug_token)) slug else name;
+                try text.appendSlice(allocator, value);
                 rest = rest[token.len..];
             } else {
-                try text.append(allocator, if (windows and rest[0] == '/') '\\' else rest[0]);
+                const byte = if (windows and rest[0] == '/') '\\' else rest[0];
+                try text.append(allocator, byte);
                 rest = rest[1..];
             }
         }
@@ -76,7 +80,9 @@ pub const PackagePaths = struct {
     /// - Returns: `slug_token` or `name_token` when `rest` starts with it, else null.
     fn tokenAt(rest: []const u8) ?[]const u8 {
         for ([_][]const u8{ slug_token, name_token }) |token| {
-            if (std.mem.startsWith(u8, rest, token)) return token;
+            if (std.mem.startsWith(u8, rest, token)) {
+                return token;
+            }
         }
         return null;
     }
@@ -86,11 +92,17 @@ pub const PackagePaths = struct {
     /// - `template`: The override.
     /// - Returns: `true` for `~` or `~/` followed by `/`-separated parts, none empty, `.` or `..`, with no `\`, `:` or control character, and braces only in the two tokens.
     fn isTemplate(template: []const u8) bool {
-        if (std.mem.eql(u8, template, "~")) return true;
-        if (!std.mem.startsWith(u8, template, "~/")) return false;
+        if (std.mem.eql(u8, template, "~")) {
+            return true;
+        }
+        if (!std.mem.startsWith(u8, template, "~/")) {
+            return false;
+        }
         var parts = std.mem.splitScalar(u8, template[2..], '/');
         while (parts.next()) |part| {
-            if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
+            if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) {
+                return false;
+            }
             var rest = part;
             while (rest.len != 0) {
                 if (Self.tokenAt(rest)) |token| {
@@ -98,7 +110,9 @@ pub const PackagePaths = struct {
                 } else {
                     const c = rest[0];
                     // A `:` names an NTFS stream on Windows; a control character (a NUL) cuts a path short.
-                    if (c == '\\' or c == ':' or c == '{' or c == '}' or std.ascii.isControl(c)) return false;
+                    if (c == '\\' or c == ':' or c == '{' or c == '}' or std.ascii.isControl(c)) {
+                        return false;
+                    }
                     rest = rest[1..];
                 }
             }

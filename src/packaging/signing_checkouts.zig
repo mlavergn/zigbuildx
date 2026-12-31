@@ -6,9 +6,13 @@ const zigbuildx = @import("../module.zig");
 const SigningCheckout = enum {
     const Self = @This();
 
+    /// What signs: the module the signing tool links.
     zigcodesign,
+    /// Keys, certificates and their encodings.
     zigcrypto,
+    /// The stores identities and tokens are kept in.
     zigsecrets,
+    /// Where a store's bytes are kept.
     zigstorage,
 };
 
@@ -99,8 +103,12 @@ pub const SigningCheckouts = struct {
         // Where its own tests find their fixtures; nothing else reads it.
         storage_options.addOption([]const u8, "source_root", "");
         zigstorage.addOptions("build_options", storage_options);
-        if (b.graph.host.result.os.tag != .windows) zigstorage.link_libc = true;
-        if (apple) xcode.linkFramework(zigstorage, "CoreFoundation");
+        if (b.graph.host.result.os.tag != .windows) {
+            zigstorage.link_libc = true;
+        }
+        if (apple) {
+            xcode.linkFramework(zigstorage, "CoreFoundation");
+        }
 
         const zigsecrets = Self.moduleOf(b, parent, .zigsecrets, optimize);
         Self.import(zigsecrets, .zigcrypto, zigcrypto);

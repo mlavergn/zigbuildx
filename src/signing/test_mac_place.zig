@@ -69,7 +69,14 @@ pub const TestMacPlace = struct {
         const io = std.testing.io;
         // Apple's are RSA. An ECDSA signature's length varies, which a package's may never settle on; the rest take the quicker key.
         const algorithm: zigcodesign.certificate.SelfSignedKeyAlgorithm = if (kind == .developerIdInstaller) .rsa else .ecdsa;
-        var made = try zigcodesign.certificate.SelfSignedCertificate.create(std.testing.allocator, io, .{ .algorithm = algorithm, .profile = kind, .team_id = Self.team, .person_name = "Example", .country = "US", .validity_seconds = 365 * std.time.s_per_day });
+        var made = try zigcodesign.certificate.SelfSignedCertificate.create(std.testing.allocator, io, .{
+            .algorithm = algorithm,
+            .profile = kind,
+            .team_id = Self.team,
+            .person_name = "Example",
+            .country = "US",
+            .validity_seconds = 365 * std.time.s_per_day,
+        });
         defer made.deinit();
         const key_der = try made.privateKeyPkcs8DerOwned();
         defer zigcodesign.secrets.zigsecrets.crypto.Secure.free(std.testing.allocator, key_der);

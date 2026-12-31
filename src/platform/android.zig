@@ -202,9 +202,13 @@ pub const Android = struct {
         var best_version: [4]u32 = .{ 0, 0, 0, 0 };
         var it = dir.iterate();
         while (try it.next(self.io)) |entry| {
-            if (entry.kind != .directory) continue;
+            if (entry.kind != .directory) {
+                continue;
+            }
             const version = Self.versionOf(entry.name) orelse continue;
-            if (best != null and std.mem.order(u32, &version, &best_version) != .gt) continue;
+            if (best != null and std.mem.order(u32, &version, &best_version) != .gt) {
+                continue;
+            }
             best = try self.arena.allocator().dupe(u8, entry.name);
             best_version = version;
         }
@@ -220,7 +224,9 @@ pub const Android = struct {
         var count: usize = 0;
         var it = std.mem.tokenizeAny(u8, name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-._");
         while (it.next()) |digits| {
-            if (count == version.len) break;
+            if (count == version.len) {
+                break;
+            }
             version[count] = std.fmt.parseInt(u32, digits, 10) catch return null;
             count += 1;
         }
@@ -253,7 +259,9 @@ pub const Android = struct {
             return std.Io.Dir.path.join(allocator, &.{ local, "Android", "Sdk" });
         }
         const user_home = environ.get("HOME") orelse return error.AndroidSdkNotFound;
-        if (host == .macos) return std.Io.Dir.path.join(allocator, &.{ user_home, "Library", "Android", "sdk" });
+        if (host == .macos) {
+            return std.Io.Dir.path.join(allocator, &.{ user_home, "Library", "Android", "sdk" });
+        }
         return std.Io.Dir.path.join(allocator, &.{ user_home, "Android", "Sdk" });
     }
 };
@@ -284,7 +292,9 @@ const TestSdk = struct {
             "sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/sysroot",
             "sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/windows-x86_64/sysroot",
         };
-        for (dirs) |dir| try root.createDirPath(io, dir);
+        for (dirs) |dir| {
+            try root.createDirPath(io, dir);
+        }
     }
 };
 
@@ -321,7 +331,9 @@ test "resolve picks the newest NDK, and the sysroot for every host" {
         try std.testing.expect(std.mem.find(u8, text, "aarch64-linux-android") != null);
         var lines = std.mem.splitScalar(u8, text, '\n');
         while (lines.next()) |line| {
-            if (std.mem.startsWith(u8, line, "crt_dir=")) try std.testing.expect(std.mem.endsWith(u8, line, "30"));
+            if (std.mem.startsWith(u8, line, "crt_dir=")) {
+                try std.testing.expect(std.mem.endsWith(u8, line, "30"));
+            }
         }
     }
 }

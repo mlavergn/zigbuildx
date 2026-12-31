@@ -40,8 +40,12 @@ pub const Authenticode = struct {
         const checkouts = mod.SigningCheckouts.folder(b) catch |err| std.process.fatal("cannot resolve the package root [{any}]", .{err});
         const unsignable = mod.SigningCheckouts.problem(b, "authenticode", checkouts) catch @panic("OOM");
         const run = if (unsignable == null) zigbuildx.deps.ToolArtifact.addSigning(b, checkouts) else b.addRunArtifact(zigbuildx.deps.ToolArtifact.add(b));
-        if (unsignable) |message| run.step.dependOn(&b.addFail(message).step);
-        if (Self.problem(b.allocator, options, b.graph.host.result.os.tag) catch @panic("OOM")) |message| run.step.dependOn(&b.addFail(message).step);
+        if (unsignable) |message| {
+            run.step.dependOn(&b.addFail(message).step);
+        }
+        if (Self.problem(b.allocator, options, b.graph.host.result.os.tag) catch @panic("OOM")) |message| {
+            run.step.dependOn(&b.addFail(message).step);
+        }
         run.setName(b.fmt("authenticode {s}", .{options.account}));
         // The store is a plain argument, resolved by the tool from the package root: its contents are never hashed into the cache.
         run.setCwd(b.path("."));
@@ -61,21 +65,37 @@ pub const Authenticode = struct {
     /// - `host`: The OS the build runs on.
     /// - Returns: The message, or null when nothing is wrong; allocation errors.
     fn problem(allocator: std.mem.Allocator, options: AuthenticodeOptions, host: std.Target.Os.Tag) !?[]u8 {
-        if (options.exes.len == 0) return try allocator.dupe(u8, "authenticode: exes names no program to sign");
+        if (options.exes.len == 0) {
+            return try allocator.dupe(u8, "authenticode: exes names no program to sign");
+        }
         for (options.exes, 0..) |exe, index| {
             const target = exe.root_module.resolved_target;
-            if (target == null or target.?.result.os.tag != .windows) return try allocator.print("authenticode: {s} is not built for Windows (-Dtarget=x86_64-windows)", .{exe.name});
-            if (exe.kind != .exe) return try allocator.print("authenticode: {s} is not a program", .{exe.name});
+            if (target == null or target.?.result.os.tag != .windows) {
+                return try allocator.print("authenticode: {s} is not built for Windows (-Dtarget=x86_64-windows)", .{exe.name});
+            }
+            if (exe.kind != .exe) {
+                return try allocator.print("authenticode: {s} is not a program", .{exe.name});
+            }
             for (options.exes[0..index]) |other| {
                 // Both would be written to one file; Windows ignores case, and so does a Mac.
-                if (std.ascii.eqlIgnoreCase(other.name, exe.name)) return try allocator.print("authenticode: two programs are named {s}; sign them with a step each", .{exe.name});
+                if (std.ascii.eqlIgnoreCase(other.name, exe.name)) {
+                    return try allocator.print("authenticode: two programs are named {s}; sign them with a step each", .{exe.name});
+                }
             }
         }
         // Empty is an option left unset: said here, before anyone is asked to approve.
-        if (options.store.len == 0) return try allocator.dupe(u8, "authenticode: store names no .zsec file");
-        if (!Self.isAccountName(options.account)) return try allocator.print("authenticode: account \"{s}\" is not an Azure signing account's name (letters, digits and hyphens)", .{options.account});
-        if (std.mem.findAny(u8, options.program, "\r\n\x00") != null) return try allocator.dupe(u8, "authenticode: program holds a line break");
-        if (host != .macos) return try allocator.dupe(u8, "authenticode: signing needs a Mac, whose keychain keeps the account's token");
+        if (options.store.len == 0) {
+            return try allocator.dupe(u8, "authenticode: store names no .zsec file");
+        }
+        if (!Self.isAccountName(options.account)) {
+            return try allocator.print("authenticode: account \"{s}\" is not an Azure signing account's name (letters, digits and hyphens)", .{options.account});
+        }
+        if (std.mem.findAny(u8, options.program, "\r\n\x00") != null) {
+            return try allocator.dupe(u8, "authenticode: program holds a line break");
+        }
+        if (host != .macos) {
+            return try allocator.dupe(u8, "authenticode: signing needs a Mac, whose keychain keeps the account's token");
+        }
         return null;
     }
 
@@ -84,8 +104,14 @@ pub const Authenticode = struct {
     /// - `text`: The text.
     /// - Returns: `true` for up to 64 letters, digits and hyphens, starting with a letter or digit.
     fn isAccountName(text: []const u8) bool {
-        if (text.len == 0 or text.len > 64 or text[0] == '-') return false;
-        for (text) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '-') return false;
+        if (text.len == 0 or text.len > 64 or text[0] == '-') {
+            return false;
+        }
+        for (text) |byte| {
+            if (!std.ascii.isAlphanumeric(byte) and byte != '-') {
+                return false;
+            }
+        }
         return true;
     }
 };
@@ -125,7 +151,12 @@ test "authenticode problem names the first bad option" {
     programs[0].fill("tool", .windows);
     programs[1].fill("Tool", .windows);
     programs[2].fill("native", .linux);
-    const good = AuthenticodeOptions{ .exes = &.{&programs[0].exe}, .store = "../secrets/team.zsec", .account = "example-signing", .program = "Example" };
+    const good = AuthenticodeOptions{
+        .exes = &.{&programs[0].exe},
+        .store = "../secrets/team.zsec",
+        .account = "example-signing",
+        .program = "Example",
+    };
     try std.testing.expectEqual(null, try Authenticode.problem(allocator, good, .macos));
 
     const cases = [_]struct { options: AuthenticodeOptions, text: []const u8 }{
@@ -135,8 +166,15 @@ test "authenticode problem names the first bad option" {
         .{ .options = .{ .exes = good.exes, .store = "", .account = "a" }, .text = "store names no .zsec" },
         .{ .options = .{ .exes = good.exes, .store = "a.zsec", .account = "" }, .text = "account \"\"" },
         .{ .options = .{ .exes = good.exes, .store = "a.zsec", .account = "a/../b" }, .text = "account \"a/../b\"" },
-        .{ .options = .{ .exes = good.exes, .store = "a.zsec", .account = "a", .program = "a\nb" }, .text = "line break" },
+        .{ .options = .{
+            .exes = good.exes,
+            .store = "a.zsec",
+            .account = "a",
+            .program = "a\nb",
+        }, .text = "line break" },
     };
-    for (cases) |case| try std.testing.expect(std.mem.find(u8, (try Authenticode.problem(allocator, case.options, .macos)).?, case.text) != null);
+    for (cases) |case| {
+        try std.testing.expect(std.mem.find(u8, (try Authenticode.problem(allocator, case.options, .macos)).?, case.text) != null);
+    }
     try std.testing.expect(std.mem.find(u8, (try Authenticode.problem(allocator, good, .linux)).?, "needs a Mac") != null);
 }

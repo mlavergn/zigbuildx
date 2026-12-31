@@ -18,7 +18,9 @@ pub const UserInstallOptions = struct {
     /// - `self`: The options.
     /// - Returns: The app's executable, else `exe`, else null.
     fn executable(self: *const Self) ?*std.Build.Step.Compile {
-        if (self.app) |app| return app.exe;
+        if (self.app) |app| {
+            return app.exe;
+        }
         return self.exe;
     }
 };
@@ -46,7 +48,9 @@ pub const UserInstall = struct {
     /// - `options`: The product and what to install.
     /// - Returns: The step, not yet attached to any step; one that fails with the problem when there is one.
     pub fn add(b: *std.Build, options: UserInstallOptions) *std.Build.Step {
-        if (options.app != null and options.exe != null) return Self.failure(b, b.fmt("UserInstall: {s}: give the app or the executable, not both", .{options.name}));
+        if (options.app != null and options.exe != null) {
+            return Self.failure(b, b.fmt("UserInstall: {s}: give the app or the executable, not both", .{options.name}));
+        }
         const exe = options.executable() orelse return Self.failure(b, b.fmt("UserInstall: {s}: give the app or the executable to install", .{options.name}));
         const target = exe.root_module.resolved_target orelse b.graph.host;
         const found = mod.InstallLookup.find(b, .{ .name = options.name, .target = target });
@@ -56,11 +60,19 @@ pub const UserInstall = struct {
         const arch = target.result.cpu.arch;
         const host = b.graph.host.result;
         // `~` is this machine's user, so the product must run on this machine.
-        if (os != host.os.tag or arch != host.cpu.arch) return Self.failure(b, b.fmt("{s}: installs for this user only, so build it for this machine ({t}-{t}), not {t}-{t}", .{ product.name, host.cpu.arch, host.os.tag, arch, os }));
-        if (product.type == .application and options.app == null) return Self.failure(b, b.fmt("{s}: package.zon makes it an application, so give its app", .{product.name}));
-        if (product.type != .application and options.app != null) return Self.failure(b, b.fmt("{s}: package.zon makes it a {t}, so give its exe, not an app", .{ product.name, product.type }));
+        if (os != host.os.tag or arch != host.cpu.arch) {
+            return Self.failure(b, b.fmt("{s}: installs for this user only, so build it for this machine ({t}-{t}), not {t}-{t}", .{ product.name, host.cpu.arch, host.os.tag, arch, os }));
+        }
+        if (product.type == .application and options.app == null) {
+            return Self.failure(b, b.fmt("{s}: package.zon makes it an application, so give its app", .{product.name}));
+        }
+        if (product.type != .application and options.app != null) {
+            return Self.failure(b, b.fmt("{s}: package.zon makes it a {t}, so give its exe, not an app", .{ product.name, product.type }));
+        }
         // The layout's Linux application directory is a `bin` the entry and icon sit beside.
-        if (product.type == .application and os == .linux and !std.mem.eql(u8, std.Io.Dir.path.basename(directory), "bin")) return Self.failure(b, b.fmt("{s}: a Linux application installs in a bin directory, not {s}", .{ product.name, directory }));
+        if (product.type == .application and os == .linux and !std.mem.eql(u8, std.Io.Dir.path.basename(directory), "bin")) {
+            return Self.failure(b, b.fmt("{s}: a Linux application installs in a bin directory, not {s}", .{ product.name, directory }));
+        }
         const run = b.addRunArtifact(zigbuildx.deps.ToolArtifact.add(b));
         run.setName(b.fmt("install {s} for this user", .{product.name}));
         // It writes outside the cache, so it runs every time it is asked for.
@@ -76,7 +88,9 @@ pub const UserInstall = struct {
                 run.addFileArg2(exe.getEmittedBin(), .{ .prefix = b.fmt("--file={s}=", .{app.linuxName(b.allocator) catch @panic("OOM")}) });
                 const desktop = app.linuxDesktopPath(b.allocator) catch @panic("OOM");
                 run.addFileArg2(zigbuildx.platform.App.addDesktopEntry(b, app), .{ .prefix = b.fmt("--file={s}{s}=", .{ linux_prefix, desktop }) });
-                if (app.png) |png| run.addFileArg2(png, .{ .prefix = b.fmt("--file={s}{s}=", .{ linux_prefix, app.linuxIconPath(b.allocator) catch @panic("OOM") }) });
+                if (app.png) |png| {
+                    run.addFileArg2(png, .{ .prefix = b.fmt("--file={s}{s}=", .{ linux_prefix, app.linuxIconPath(b.allocator) catch @panic("OOM") }) });
+                }
                 // GTK looks at its icons again only when the theme's own folder changes.
                 run.addArg(b.fmt("--touch={s}{s}", .{ linux_prefix, zigbuildx.platform.App.linux_icon_theme }));
             },

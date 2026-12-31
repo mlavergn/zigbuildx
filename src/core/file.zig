@@ -77,7 +77,9 @@ pub const File = struct {
         defer walker.deinit();
         var link: [std.Io.Dir.max_path_bytes]u8 = undefined;
         while (try walker.next(io)) |entry| {
-            if (Self.isSkipped(entry.basename, skip)) continue;
+            if (Self.isSkipped(entry.basename, skip)) {
+                continue;
+            }
             switch (entry.kind) {
                 .directory => {
                     try to.createDirPath(io, entry.path);
@@ -101,12 +103,20 @@ pub const File = struct {
     /// - `path`: A relative path (`en.lproj/Main.strings`).
     /// - Returns: `true` when it is non-empty, not absolute or drive-qualified, with no empty, `.` or `..` part and no control character.
     pub fn isContainedPath(path: []const u8) bool {
-        if (std.mem.findScalar(u8, path, ':') != null) return false;
+        if (std.mem.findScalar(u8, path, ':') != null) {
+            return false;
+        }
         // A control character (a line break, a NUL) would end or split the name in what records it.
-        for (path) |c| if (std.ascii.isControl(c)) return false;
+        for (path) |c| {
+            if (std.ascii.isControl(c)) {
+                return false;
+            }
+        }
         var parts = std.mem.splitAny(u8, path, "/\\");
         while (parts.next()) |part| {
-            if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
+            if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) {
+                return false;
+            }
         }
         return true;
     }
@@ -117,7 +127,11 @@ pub const File = struct {
     /// - `skip`: The names to leave out.
     /// - Returns: `true` when listed.
     fn isSkipped(name: []const u8, skip: []const []const u8) bool {
-        for (skip) |item| if (std.mem.eql(u8, name, item)) return true;
+        for (skip) |item| {
+            if (std.mem.eql(u8, name, item)) {
+                return true;
+            }
+        }
         return false;
     }
 };
@@ -178,7 +192,9 @@ test "copyTree copies files and links, leaving out skipped names at any depth" {
     try tmp.dir.writeFile(io, .{ .sub_path = "src/a/.git/HEAD", .data = "ref" });
     try tmp.dir.writeFile(io, .{ .sub_path = "src/.git", .data = "gitdir: elsewhere" });
     const links = std.Io.Dir.path.sep != '\\';
-    if (links) try tmp.dir.symLink(io, "b.txt", "src/a/link", .{});
+    if (links) {
+        try tmp.dir.symLink(io, "b.txt", "src/a/link", .{});
+    }
 
     const dest = try std.Io.Dir.path.join(allocator, &.{ root, "dest" });
     try File.copyTree(allocator, io, try std.Io.Dir.path.join(allocator, &.{ root, "src" }), dest, &.{".git"});

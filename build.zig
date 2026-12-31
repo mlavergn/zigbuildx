@@ -7,7 +7,9 @@ const mod = @import("src/module.zig");
 // an API mismatch reported from deep inside an extension.
 comptime {
     const zig = builtin.zig_version;
-    if (zig.major != 0 or zig.minor != 17 or zig.patch < 1) @compileError(std.fmt.comptimePrint("zigbuildx is for Zig 0.17.1 or a later 0.17; this is Zig {d}.{d}.{d}", .{ zig.major, zig.minor, zig.patch }));
+    if (zig.major != 0 or zig.minor != 17 or zig.patch < 1) {
+        @compileError(std.fmt.comptimePrint("zigbuildx is for Zig 0.17.1 or a later 0.17; this is Zig {d}.{d}.{d}", .{ zig.major, zig.minor, zig.patch }));
+    }
 }
 
 /// Clones sibling checkouts and keeps worktree dependencies pinned; see `src/deps/deps.zig`.
@@ -112,7 +114,8 @@ pub fn build(b: *std.Build) !void {
     // `Stage`'s tests hash packages with this `zig`; they skip without it, as under `make cross`.
     run_tests.setEnvironmentVariable("ZIGBUILDX_ZIG", b.graph.zig_exe);
     // Set either way, so a value in the configuring shell never decides it.
-    run_tests.setEnvironmentVariable("ZIGBUILDX_VENDOR_CHECK", if (vendor_check) "1" else "0");
+    const vendor_check_value = if (vendor_check) "1" else "0";
+    run_tests.setEnvironmentVariable("ZIGBUILDX_VENDOR_CHECK", vendor_check_value);
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_tests.step);
 

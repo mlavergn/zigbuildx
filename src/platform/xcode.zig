@@ -65,7 +65,9 @@ pub const Xcode = struct {
     pub fn initFor(b: *std.Build, target: std.Build.ResolvedTarget) !Self {
         var self = Self.init(b);
         self.apple = target.result.os.tag.isDarwin();
-        if (Self.resolvesFor(target.result.os.tag, b.graph.host.result.os.tag)) try self.resolveFor(target.result);
+        if (Self.resolvesFor(target.result.os.tag, b.graph.host.result.os.tag)) {
+            try self.resolveFor(target.result);
+        }
         return self;
     }
 
@@ -73,7 +75,9 @@ pub const Xcode = struct {
     ///
     /// - `self`: The handle.
     pub fn deinit(self: *Self) void {
-        if (!self.loaded) return;
+        if (!self.loaded) {
+            return;
+        }
         self.allocator.free(self.libraries);
         self.allocator.free(self.frameworks);
         self.allocator.free(self.sdk);
@@ -85,7 +89,9 @@ pub const Xcode = struct {
     /// - `self`: The handle.
     /// - Returns: `error.FailedToResolveSDK` when there is no SDK.
     pub fn resolve(self: *Self) !void {
-        if (self.loaded) return;
+        if (self.loaded) {
+            return;
+        }
         try self.resolveFor(try std.zig.system.resolveTargetQuery(self.io, .{ .cpu_arch = .aarch64, .os_tag = .macos }));
     }
 
@@ -95,7 +101,9 @@ pub const Xcode = struct {
     /// - `target`: An Apple target; its OS and ABI pick the SDK.
     /// - Returns: `error.FailedToResolveSDK` when there is no SDK.
     pub fn resolveFor(self: *Self, target: std.Target) !void {
-        if (self.loaded) return;
+        if (self.loaded) {
+            return;
+        }
         try self.resolveSdk(target);
         // The configure cache cannot see xcrun's answer. The SDK's path carries its version,
         // so an Xcode update removes this file and the next build configures again.
@@ -114,7 +122,9 @@ pub const Xcode = struct {
             return err;
         };
         // The floor applies on a macOS host only; `-Dtarget` overrides it with its own.
-        if (b.graph.host.result.os.tag != .macos) return b.standardTargetOptions(.{});
+        if (b.graph.host.result.os.tag != .macos) {
+            return b.standardTargetOptions(.{});
+        }
         return b.standardTargetOptions(.{ .default_target = .{ .os_version_min = .{ .semver = min } } });
     }
 
@@ -144,8 +154,12 @@ pub const Xcode = struct {
     /// - `module`: The module that links the framework.
     /// - `name`: The framework, as `"CoreFoundation"`.
     pub fn linkFramework(self: *const Self, module: *std.Build.Module, name: []const u8) void {
-        if (!self.apple) return;
-        if (self.loaded) self.addSdkPaths(module);
+        if (!self.apple) {
+            return;
+        }
+        if (self.loaded) {
+            self.addSdkPaths(module);
+        }
         module.linkFramework(name, .{});
     }
 
@@ -155,7 +169,9 @@ pub const Xcode = struct {
     /// - `lib`: A library or executable built for that target.
     /// - Returns: `error.TargetMismatch` when `lib` targets another platform.
     pub fn configure(self: *const Self, lib: *std.Build.Step.Compile) !void {
-        if (!self.apple or !self.loaded) return;
+        if (!self.apple or !self.loaded) {
+            return;
+        }
         const target = lib.root_module.resolved_target orelse {
             log.err("{s} has no target; give it the one its Xcode handle was made for", .{lib.name});
             return error.TargetMismatch;
@@ -165,14 +181,18 @@ pub const Xcode = struct {
             return error.TargetMismatch;
         }
         self.addSdkPaths(lib.root_module);
-        if (self.target.os.tag == .macos) return;
+        if (self.target.os.tag == .macos) {
+            return;
+        }
         // Zig 0.17 finds no C library for Apple's other platforms, even with `--sysroot`.
         lib.setLibCFile(self.b.addWriteFiles().add(self.b.fmt("libc-{s}.txt", .{std.Io.Dir.path.basename(self.sdk)}), try self.libCText()));
         // The C sanitizers' runtime is Zig code, which Zig 0.17 cannot compile for these
         // platforms (`std.process.can_replace`), so a Debug link fails on it. Trapping
         // keeps every check and needs no runtime. A mode the build chose is left alone.
         const mode = lib.root_module.optimize orelse .debug;
-        if (lib.root_module.sanitize_c == null and (mode == .debug or mode == .safe)) lib.root_module.sanitize_c = .trap;
+        if (lib.root_module.sanitize_c == null and (mode == .debug or mode == .safe)) {
+            lib.root_module.sanitize_c = .trap;
+        }
     }
 
     /// Assembles an `.xcframework` from libraries built for Apple targets, joining each platform's architectures.
@@ -182,7 +202,9 @@ pub const Xcode = struct {
     /// - `options`: The name, libraries and headers.
     /// - Returns: The `<name>.xcframework` directory, or null off macOS; `error.InvalidXcframework` for a library that is not for an Apple platform, or two for one platform and architecture.
     pub fn addXcframework(b: *std.Build, options: Xcframework) !?std.Build.LazyPath {
-        if (b.graph.host.result.os.tag != .macos) return null;
+        if (b.graph.host.result.os.tag != .macos) {
+            return null;
+        }
         if (options.libraries.len == 0) {
             log.err("{s}.xcframework has no libraries", .{options.name});
             return error.InvalidXcframework;
@@ -199,9 +221,13 @@ pub const Xcode = struct {
                 return error.InvalidXcframework;
             }
             const platform = try platforms.getOrPut(b.allocator, try Self.platformName(b.allocator, target));
-            if (!platform.found_existing) platform.value_ptr.* = .empty;
+            if (!platform.found_existing) {
+                platform.value_ptr.* = .empty;
+            }
             for (platform.value_ptr.items) |other| {
-                if (other.root_module.resolved_target.?.result.cpu.arch != target.cpu.arch) continue;
+                if (other.root_module.resolved_target.?.result.cpu.arch != target.cpu.arch) {
+                    continue;
+                }
                 log.err("{s} and {s} both build {s} for {t}", .{ other.name, lib.name, platform.key_ptr.*, target.cpu.arch });
                 return error.InvalidXcframework;
             }
@@ -241,10 +267,13 @@ pub const Xcode = struct {
     /// - `target`: An Apple target; its OS and ABI pick the SDK.
     /// - Returns: `error.FailedToResolveSDK` when there is no SDK.
     fn resolveSdk(self: *Self, target: std.Target) !void {
-        if (self.loaded) return;
+        if (self.loaded) {
+            return;
+        }
         self.target = target;
         const sdk = std.zig.system.darwin.getSdk(self.allocator, self.io, &self.target) orelse {
-            log.err("xcrun found no {t}{s} SDK; install Xcode and its {t} platform", .{ target.os.tag, if (target.abi == .simulator) " simulator" else "", target.os.tag });
+            const simulator = if (target.abi == .simulator) " simulator" else "";
+            log.err("xcrun found no {t}{s} SDK; install Xcode and its {t} platform", .{ target.os.tag, simulator, target.os.tag });
             return error.FailedToResolveSDK;
         };
         errdefer self.allocator.free(sdk);
@@ -272,7 +301,8 @@ pub const Xcode = struct {
     /// - `target`: An Apple target.
     /// - Returns: The OS, with `-simulator` for the simulator ABI (`ios-simulator`), owned by the caller.
     fn platformName(allocator: std.mem.Allocator, target: std.Target) ![]u8 {
-        return allocator.print("{t}{s}", .{ target.os.tag, if (target.abi == .simulator) "-simulator" else "" });
+        const suffix = if (target.abi == .simulator) "-simulator" else "";
+        return allocator.print("{t}{s}", .{ target.os.tag, suffix });
     }
 
     /// Returns one library for a platform: the only one, or every architecture's joined by `lipo`.
@@ -282,12 +312,17 @@ pub const Xcode = struct {
     /// - `libs`: The platform's libraries, one per architecture.
     /// - Returns: The library.
     fn joinArchitectures(b: *std.Build, platform: []const u8, libs: []const *std.Build.Step.Compile) std.Build.LazyPath {
-        if (libs.len == 1) return libs[0].getEmittedBin();
+        if (libs.len == 1) {
+            return libs[0].getEmittedBin();
+        }
         const lipo = b.addSystemCommand(&.{ "lipo", "-create" });
         lipo.setName(b.fmt("lipo {s} {s}", .{ libs[0].name, platform }));
-        for (libs) |lib| lipo.addFileArg2(lib.getEmittedBin(), .{});
+        for (libs) |lib| {
+            lipo.addFileArg2(lib.getEmittedBin(), .{});
+        }
         lipo.addArg("-output");
-        return lipo.addOutputFileArg2(b.fmt("lib{s}.{s}", .{ libs[0].name, if (libs[0].linkage == .dynamic) "dylib" else "a" }), .{});
+        const extension = if (libs[0].linkage == .dynamic) "dylib" else "a";
+        return lipo.addOutputFileArg2(b.fmt("lib{s}.{s}", .{ libs[0].name, extension }), .{});
     }
 
     /// Returns the libc file describing the resolved SDK's C library.
@@ -322,8 +357,10 @@ pub const Xcode = struct {
             const part = parts.next() orelse break;
             component.* = std.fmt.parseInt(usize, part, 10) catch return error.InvalidVersion;
         }
-        if (parts.next() != null) return error.InvalidVersion;
-        return .{ .major = components[0], .minor = components[1], .patch = components[2] };
+        if (parts.next() != null) {
+            return error.InvalidVersion;
+        }
+        return std.SemanticVersion{ .major = components[0], .minor = components[1], .patch = components[2] };
     }
 };
 
@@ -331,7 +368,9 @@ pub const Xcode = struct {
 // Unit Tests
 
 test "resolve finds the SDK and its frameworks" {
-    if (builtin.os.tag != .macos) return error.SkipZigTest;
+    if (builtin.os.tag != .macos) {
+        return error.SkipZigTest;
+    }
     const allocator = std.testing.allocator;
     var xcode = Xcode.initWith(allocator, std.testing.io);
     defer xcode.deinit();
@@ -371,7 +410,9 @@ test "resolvesFor resolves every Apple platform, only on a Mac" {
 }
 
 test "resolveSdk finds the iOS device and simulator SDKs for their targets" {
-    if (builtin.os.tag != .macos) return error.SkipZigTest;
+    if (builtin.os.tag != .macos) {
+        return error.SkipZigTest;
+    }
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     const cases = [_]struct { query: std.Target.Query, prefix: []const u8 }{

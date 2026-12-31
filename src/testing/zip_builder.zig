@@ -49,10 +49,16 @@ pub const ZipBuilder = struct {
     /// - `data`: The file's contents.
     /// - Returns: `error.NameTooLong`, `error.EntryTooLarge` or `error.ArchiveTooLarge` past a zip's limits.
     pub fn addStored(self: *Self, name: []const u8, data: []const u8) !void {
-        if (name.len > std.math.maxInt(u16)) return error.NameTooLong;
-        if (data.len >= 0xFFFFFFFF) return error.EntryTooLarge;
+        if (name.len > std.math.maxInt(u16)) {
+            return error.NameTooLong;
+        }
+        if (data.len >= 0xFFFFFFFF) {
+            return error.EntryTooLarge;
+        }
         const offset = self.body.written().len;
-        if (offset >= 0xFFFFFFFF) return error.ArchiveTooLarge;
+        if (offset >= 0xFFFFFFFF) {
+            return error.ArchiveTooLarge;
+        }
         const size: u32 = @intCast(data.len);
         var record = try self.allocator.alloc(u8, central_header_len + name.len);
         defer self.allocator.free(record);
@@ -86,10 +92,14 @@ pub const ZipBuilder = struct {
     /// - `self`: The archive.
     /// - Returns: The zip's bytes, owned by the archive; `error.TooManyEntries` or `error.ArchiveTooLarge` past a zip's limits.
     pub fn finish(self: *Self) ![]const u8 {
-        if (self.count > 0xFFFF) return error.TooManyEntries;
+        if (self.count > 0xFFFF) {
+            return error.TooManyEntries;
+        }
         const central_offset = self.body.written().len;
         const central_len = self.central.written().len;
-        if (central_offset + central_len >= 0xFFFFFFFF) return error.ArchiveTooLarge;
+        if (central_offset + central_len >= 0xFFFFFFFF) {
+            return error.ArchiveTooLarge;
+        }
         const writer = &self.body.writer;
         try writer.writeAll(self.central.written());
         try writer.writeInt(u32, end_signature, .little);

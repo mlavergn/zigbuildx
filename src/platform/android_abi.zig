@@ -48,10 +48,33 @@ pub const AndroidAbi = enum {
         // The 32-bit ABIs name a CPU, since Android's baselines sit above Zig's:
         // armeabi-v7a devices are ARMv7-A with NEON (Cortex-A7), and x86 devices guarantee SSSE3.
         return switch (self) {
-            .arm64V8a => .{ .cpu_arch = .aarch64, .os_tag = .linux, .abi = .android, .android_api_level = api },
-            .armeabiV7a => .{ .cpu_arch = .arm, .cpu_model = .{ .explicit = &std.Target.arm.cpu.cortex_a7 }, .os_tag = .linux, .abi = .androideabi, .android_api_level = api },
-            .x86_64 => .{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .android, .android_api_level = api },
-            .x86 => .{ .cpu_arch = .x86, .cpu_model = .{ .explicit = &std.Target.x86.cpu.i686 }, .cpu_features_add = std.Target.x86.featureSet(&.{.ssse3}), .os_tag = .linux, .abi = .android, .android_api_level = api },
+            .arm64V8a => std.Target.Query{
+                .cpu_arch = .aarch64,
+                .os_tag = .linux,
+                .abi = .android,
+                .android_api_level = api,
+            },
+            .armeabiV7a => std.Target.Query{
+                .cpu_arch = .arm,
+                .cpu_model = .{ .explicit = &std.Target.arm.cpu.cortex_a7 },
+                .os_tag = .linux,
+                .abi = .androideabi,
+                .android_api_level = api,
+            },
+            .x86_64 => std.Target.Query{
+                .cpu_arch = .x86_64,
+                .os_tag = .linux,
+                .abi = .android,
+                .android_api_level = api,
+            },
+            .x86 => std.Target.Query{
+                .cpu_arch = .x86,
+                .cpu_model = .{ .explicit = &std.Target.x86.cpu.i686 },
+                .cpu_features_add = std.Target.x86.featureSet(&.{.ssse3}),
+                .os_tag = .linux,
+                .abi = .android,
+                .android_api_level = api,
+            },
         };
     }
 
@@ -60,7 +83,9 @@ pub const AndroidAbi = enum {
     /// - `target`: The target.
     /// - Returns: The ABI, or null when `target` is not Android.
     pub fn fromTarget(target: std.Target) ?Self {
-        if (!target.abi.isAndroid()) return null;
+        if (!target.abi.isAndroid()) {
+            return null;
+        }
         return switch (target.cpu.arch) {
             .aarch64 => .arm64V8a,
             .arm, .thumb => .armeabiV7a,

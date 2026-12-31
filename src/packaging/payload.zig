@@ -21,25 +21,31 @@ pub const Payload = struct {
         var seen: std.StringHashMapUnmanaged(bool) = .empty;
         var list: std.ArrayList(mod.PayloadFile) = .empty;
         for (files) |file| {
-            if (!Self.isRelative(file.path)) return error.InvalidPath;
+            if (!Self.isRelative(file.path)) {
+                return error.InvalidPath;
+            }
             var at: usize = 0;
             while (std.mem.findScalarPos(u8, file.path, at, '/')) |slash| : (at = slash + 1) {
                 const dir = file.path[0..slash];
                 const slot = try seen.getOrPut(allocator, dir);
                 if (slot.found_existing) {
-                    if (!slot.value_ptr.*) return error.DuplicatePath;
+                    if (!slot.value_ptr.*) {
+                        return error.DuplicatePath;
+                    }
                     continue;
                 }
                 slot.value_ptr.* = true;
                 try list.append(allocator, .{ .path = dir, .mode = mod.PayloadFile.executable_mode, .is_directory = true });
             }
             const slot = try seen.getOrPut(allocator, file.path);
-            if (slot.found_existing) return error.DuplicatePath;
+            if (slot.found_existing) {
+                return error.DuplicatePath;
+            }
             slot.value_ptr.* = false;
             try list.append(allocator, file);
         }
         std.mem.sort(mod.PayloadFile, list.items, {}, Self.lessThan);
-        return .{ .entries = list.items };
+        return Self{ .entries = list.items };
     }
 
     /// Returns the size of the files' contents.
@@ -48,7 +54,9 @@ pub const Payload = struct {
     /// - Returns: The bytes the files hold, directories counting none.
     pub fn installedSize(self: *const Self) u64 {
         var size: u64 = 0;
-        for (self.entries) |entry| size += entry.bytes.len;
+        for (self.entries) |entry| {
+            size += entry.bytes.len;
+        }
         return size;
     }
 
@@ -78,7 +86,9 @@ pub const Payload = struct {
     fn isRelative(path: []const u8) bool {
         var parts = std.mem.splitScalar(u8, path, '/');
         while (parts.next()) |part| {
-            if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
+            if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) {
+                return false;
+            }
         }
         return true;
     }
@@ -108,7 +118,9 @@ test "init adds each directory once, sorts by path and refuses a path that leave
     });
     const expected = [_][]const u8{ "usr", "usr/bin", "usr/bin/hello", "usr/share", "usr/share/doc", "usr/share/doc/hello", "usr/share/doc/hello/README" };
     try std.testing.expectEqual(expected.len, payload.entries.len);
-    for (expected, payload.entries) |path, entry| try std.testing.expectEqualStrings(path, entry.path);
+    for (expected, payload.entries) |path, entry| {
+        try std.testing.expectEqualStrings(path, entry.path);
+    }
     try std.testing.expect(payload.entries[1].is_directory);
     try std.testing.expect(!payload.entries[2].is_directory);
     try std.testing.expectEqual(10, payload.installedSize());

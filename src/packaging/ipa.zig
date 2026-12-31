@@ -98,7 +98,9 @@ pub const Ipa = struct {
     /// `reserved_names`, for messages.
     const reserved_list = list: {
         var text: []const u8 = reserved_names[0];
-        for (reserved_names[1..]) |name| text = text ++ ", " ++ name;
+        for (reserved_names[1..]) |name| {
+            text = text ++ ", " ++ name;
+        }
         break :list text;
     };
 
@@ -114,48 +116,75 @@ pub const Ipa = struct {
         const checkouts = if (options.signing != null) mod.SigningCheckouts.folder(b) catch |err| std.process.fatal("cannot resolve the package root [{any}]", .{err}) else null;
         const unsignable = if (checkouts) |folder| mod.SigningCheckouts.problem(b, options.name, folder) catch @panic("OOM") else null;
         const run = if (checkouts != null and unsignable == null) zigbuildx.deps.ToolArtifact.addSigning(b, checkouts.?) else b.addRunArtifact(zigbuildx.deps.ToolArtifact.add(b));
-        if (unsignable) |message| run.step.dependOn(&b.addFail(message).step);
+        if (unsignable) |message| {
+            run.step.dependOn(&b.addFail(message).step);
+        }
         run.setName(b.fmt("ipa {s}", .{options.name}));
         // The signing paths are plain arguments, resolved by the tool: from the package root, wherever `zig build` runs.
         run.setCwd(b.path("."));
         // The asset catalog is a directory argument, hashed by its path, Xcode's versions are read as the step runs,
         // and the identity's files sit outside the build: run every time (about a tenth of a second without signing).
         run.has_side_effects = true;
-        if (Self.problem(b.allocator, options, platform, target.query) catch @panic("OOM")) |message| run.step.dependOn(&b.addFail(message).step);
+        if (Self.problem(b.allocator, options, platform, target.query) catch @panic("OOM")) |message| {
+            run.step.dependOn(&b.addFail(message).step);
+        }
         // The command, then where it writes: `zigbuildx ipa <out> …`.
         run.addArg(Self.command_name);
         const out = run.addOutputDirectoryArg2(b.fmt("{s}-bundle", .{options.name}), .{});
         const version = zigbuildx.platform.App.bundleVersion(options.version) orelse options.version;
         const build_number = if (options.build_number.len != 0) options.build_number else version;
+        const sdk_name = if (platform) |known| known.sdkName() else "none";
         run.addArgs(&.{
             b.fmt("--name={s}", .{options.name}),
             b.fmt("--identifier={s}", .{options.identifier}),
             b.fmt("--version={s}", .{version}),
             b.fmt("--build={s}", .{build_number}),
-            b.fmt("--platform={s}", .{if (platform) |known| known.sdkName() else "none"}),
+            b.fmt("--platform={s}", .{sdk_name}),
             b.fmt("--min={s}", .{zigbuildx.platform.App.osVersionMin(b.allocator, target.query) catch @panic("OOM") orelse ""}),
         });
         run.addFileArg2(options.exe.getEmittedBin(), .{ .prefix = "--exe=" });
-        for (options.files) |file| run.addFileArg2(file.path, .{ .prefix = b.fmt("--file={s}=", .{file.name}) });
-        if (options.plist_extra.len != 0) run.addFileArg2(b.addWriteFiles().add("plist-extra.xml", options.plist_extra), .{ .prefix = "--plist-extra=" });
+        for (options.files) |file| {
+            run.addFileArg2(file.path, .{ .prefix = b.fmt("--file={s}=", .{file.name}) });
+        }
+        if (options.plist_extra.len != 0) {
+            run.addFileArg2(b.addWriteFiles().add("plist-extra.xml", options.plist_extra), .{ .prefix = "--plist-extra=" });
+        }
         if (options.assets) |assets| {
             run.addDirectoryArg2(assets, .{ .prefix = "--assets=" });
-            if (options.app_icon.len != 0) run.addArg(b.fmt("--app-icon={s}", .{options.app_icon}));
+            if (options.app_icon.len != 0) {
+                run.addArg(b.fmt("--app-icon={s}", .{options.app_icon}));
+            }
         }
         const device = if (platform) |known| !known.isSimulator() else false;
         const packs_ipa = if (options.signing) |signing| Self.signs(signing) and device else false;
         if (options.signing) |signing| {
             run.addArg("--sign");
-            if (signing.certificate) |path| run.addArg(b.fmt("--certificate={s}", .{path}));
-            if (signing.key) |path| run.addArg(b.fmt("--key={s}", .{path}));
-            if (signing.profile) |path| run.addArg(b.fmt("--profile={s}", .{path}));
-            if (signing.entitlements) |path| run.addArg(b.fmt("--entitlements={s}", .{path}));
-            if (signing.store) |path| run.addArg(b.fmt("--store={s}", .{path}));
-            if (signing.development) run.addArg("--development");
+            if (signing.certificate) |path| {
+                run.addArg(b.fmt("--certificate={s}", .{path}));
+            }
+            if (signing.key) |path| {
+                run.addArg(b.fmt("--key={s}", .{path}));
+            }
+            if (signing.profile) |path| {
+                run.addArg(b.fmt("--profile={s}", .{path}));
+            }
+            if (signing.entitlements) |path| {
+                run.addArg(b.fmt("--entitlements={s}", .{path}));
+            }
+            if (signing.store) |path| {
+                run.addArg(b.fmt("--store={s}", .{path}));
+            }
+            if (signing.development) {
+                run.addArg("--development");
+            }
         }
-        if (packs_ipa) run.addArg("--ipa");
-        if (options.upload) run.addArg("--upload");
-        return .{
+        if (packs_ipa) {
+            run.addArg("--ipa");
+        }
+        if (options.upload) {
+            run.addArg("--upload");
+        }
+        return IpaOutput{
             .app = out.path(b, b.fmt("{s}.app", .{options.name})),
             .ipa = if (packs_ipa) out.path(b, b.fmt("{s}.ipa", .{options.name})) else null,
         };
@@ -177,29 +206,67 @@ pub const Ipa = struct {
     /// - `query`: The target as asked for.
     /// - Returns: The message, or null when nothing is wrong; allocation errors.
     fn problem(allocator: std.mem.Allocator, options: IpaOptions, platform: ?mod.IpaPlatform, query: std.Target.Query) !?[]u8 {
-        if (try zigbuildx.platform.App.bundleProblem(allocator, options.name, options.identifier, options.version)) |message| return message;
-        if (options.build_number.len != 0 and !Self.isPlainVersion(options.build_number)) return try allocator.print("{s}: build_number \"{s}\" must be one to three numbers", .{ options.name, options.build_number });
-        const known = platform orelse return try allocator.print("{s}: an .ipa needs an iOS or tvOS target (aarch64-tvos.26.0, aarch64-ios.18.0-simulator)", .{options.name});
-        if (try zigbuildx.platform.App.osVersionMin(allocator, query) == null) return try allocator.print("{s}: the target states no minimum {s} (-Dtarget=aarch64-{s}.26.0)", .{ options.name, if (known.isTv()) "tvOS" else "iOS", if (known.isTv()) "tvos" else "ios" });
-        for (options.files) |file| {
-            if (try zigbuildx.platform.App.bundleFileProblem(allocator, options.name, file.name)) |message| return message;
-            // `--file=<name>=<path>` ends the name at its first `=`.
-            if (std.mem.findScalar(u8, file.name, '=') != null) return try allocator.print("{s}: bundle file name \"{s}\" must not hold '='", .{ options.name, file.name });
-            if (Self.isReservedName(options.name, file.name)) return try allocator.print("{s}: bundle file name \"{s}\" is the bundle's own (the executable, {s})", .{ options.name, file.name, Self.reserved_list });
+        if (try zigbuildx.platform.App.bundleProblem(allocator, options.name, options.identifier, options.version)) |message| {
+            return message;
         }
-        if (options.app_icon.len != 0 and options.assets == null) return try allocator.print("{s}: app_icon names a set in assets, which is null", .{options.name});
-        if (options.upload and (options.signing == null or options.signing.?.store == null)) return try allocator.print("{s}: an upload needs signing from a store, whose App Store Connect key it uploads with", .{options.name});
-        if (options.upload and options.signing.?.development) return try allocator.print("{s}: an upload takes an app signed for the App Store, never for development", .{options.name});
+        if (options.build_number.len != 0 and !Self.isPlainVersion(options.build_number)) {
+            return try allocator.print("{s}: build_number \"{s}\" must be one to three numbers", .{ options.name, options.build_number });
+        }
+        const known = platform orelse return try allocator.print("{s}: an .ipa needs an iOS or tvOS target (aarch64-tvos.26.0, aarch64-ios.18.0-simulator)", .{options.name});
+        if (try zigbuildx.platform.App.osVersionMin(allocator, query) == null) {
+            const os_name = if (known.isTv()) "tvOS" else "iOS";
+            const os_tag = if (known.isTv()) "tvos" else "ios";
+            return try allocator.print("{s}: the target states no minimum {s} (-Dtarget=aarch64-{s}.26.0)", .{ options.name, os_name, os_tag });
+        }
+        for (options.files) |file| {
+            if (try zigbuildx.platform.App.bundleFileProblem(allocator, options.name, file.name)) |message| {
+                return message;
+            }
+            // `--file=<name>=<path>` ends the name at its first `=`.
+            if (std.mem.findScalar(u8, file.name, '=') != null) {
+                return try allocator.print("{s}: bundle file name \"{s}\" must not hold '='", .{ options.name, file.name });
+            }
+            if (Self.isReservedName(options.name, file.name)) {
+                return try allocator.print("{s}: bundle file name \"{s}\" is the bundle's own (the executable, {s})", .{ options.name, file.name, Self.reserved_list });
+            }
+        }
+        if (options.app_icon.len != 0 and options.assets == null) {
+            return try allocator.print("{s}: app_icon names a set in assets, which is null", .{options.name});
+        }
+        if (options.upload and (options.signing == null or options.signing.?.store == null)) {
+            return try allocator.print("{s}: an upload needs signing from a store, whose App Store Connect key it uploads with", .{options.name});
+        }
+        if (options.upload and options.signing.?.development) {
+            return try allocator.print("{s}: an upload takes an app signed for the App Store, never for development", .{options.name});
+        }
         const signing = options.signing orelse return null;
         // An empty path (an option left unset) reads as none in the tool, which would sign ad hoc.
         const paths = [_]struct { []const u8, ?[]const u8 }{ .{ "certificate", signing.certificate }, .{ "key", signing.key }, .{ "profile", signing.profile }, .{ "entitlements", signing.entitlements }, .{ "store", signing.store } };
-        for (paths) |named| if (named[1]) |path| if (path.len == 0) return try allocator.print("{s}: signing names an empty {s} path; leave it null for none", .{ options.name, named[0] });
-        if ((signing.certificate == null) != (signing.key == null)) return try allocator.print("{s}: an identity needs both its certificate and its key", .{options.name});
-        if (known.isSimulator() and Self.signs(signing)) return try allocator.print("{s}: a Simulator build is signed ad hoc, never with an identity", .{options.name});
-        if (signing.profile != null and !Self.signs(signing)) return try allocator.print("{s}: a provisioning profile needs the identity it was made for", .{options.name});
-        if (signing.store != null and (signing.certificate != null or signing.key != null or signing.profile != null)) return try allocator.print("{s}: signing from the store takes no certificate, key or profile; they are read from it", .{options.name});
-        if (signing.store != null and signing.entitlements == null) return try allocator.print("{s}: signing from the store needs entitlements; the profile's are never signed in from it", .{options.name});
-        if (signing.development and signing.store == null) return try allocator.print("{s}: development names the store's development identity, so it needs store", .{options.name});
+        for (paths) |named| {
+            if (named[1]) |path| {
+                if (path.len == 0) {
+                    return try allocator.print("{s}: signing names an empty {s} path; leave it null for none", .{ options.name, named[0] });
+                }
+            }
+        }
+        if ((signing.certificate == null) != (signing.key == null)) {
+            return try allocator.print("{s}: an identity needs both its certificate and its key", .{options.name});
+        }
+        if (known.isSimulator() and Self.signs(signing)) {
+            return try allocator.print("{s}: a Simulator build is signed ad hoc, never with an identity", .{options.name});
+        }
+        if (signing.profile != null and !Self.signs(signing)) {
+            return try allocator.print("{s}: a provisioning profile needs the identity it was made for", .{options.name});
+        }
+        if (signing.store != null and (signing.certificate != null or signing.key != null or signing.profile != null)) {
+            return try allocator.print("{s}: signing from the store takes no certificate, key or profile; they are read from it", .{options.name});
+        }
+        if (signing.store != null and signing.entitlements == null) {
+            return try allocator.print("{s}: signing from the store needs entitlements; the profile's are never signed in from it", .{options.name});
+        }
+        if (signing.development and signing.store == null) {
+            return try allocator.print("{s}: development names the store's development identity, so it needs store", .{options.name});
+        }
         return null;
     }
 
@@ -211,8 +278,14 @@ pub const Ipa = struct {
     /// - Returns: `true` when its first part is the executable or one of `reserved_names`.
     fn isReservedName(app_name: []const u8, file_name: []const u8) bool {
         const first = file_name[0 .. std.mem.findAny(u8, file_name, "/\\") orelse file_name.len];
-        if (std.ascii.eqlIgnoreCase(first, app_name)) return true;
-        for (Self.reserved_names) |reserved| if (std.ascii.eqlIgnoreCase(first, reserved)) return true;
+        if (std.ascii.eqlIgnoreCase(first, app_name)) {
+            return true;
+        }
+        for (Self.reserved_names) |reserved| {
+            if (std.ascii.eqlIgnoreCase(first, reserved)) {
+                return true;
+            }
+        }
         return false;
     }
 
@@ -238,7 +311,12 @@ const TestIpa = struct {
     /// - Returns: The options.
     fn options() IpaOptions {
         // SAFETY: the checks under test never read `exe`.
-        return .{ .name = "Hello", .identifier = "com.example.hello", .version = "1.2.0", .exe = undefined };
+        return IpaOptions{
+            .name = "Hello",
+            .identifier = "com.example.hello",
+            .version = "1.2.0",
+            .exe = undefined,
+        };
     }
 };
 

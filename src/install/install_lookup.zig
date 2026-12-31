@@ -25,15 +25,17 @@ pub const InstallLookup = struct {
     pub fn find(b: *std.Build, options: mod.InstallOptions) Self {
         // SAFETY: loadInfo sets it whenever it returns no problem, the only case that reads it.
         var info: zigbuildx.packaging.PackageInfo = undefined;
-        if (zigbuildx.packaging.Package.loadInfo(b, &info) catch @panic("OOM")) |message| return .{ .problem = message };
+        if (zigbuildx.packaging.Package.loadInfo(b, &info) catch @panic("OOM")) |message| {
+            return Self{ .problem = message };
+        }
         const product = info.product(options.name) orelse {
-            return .{ .problem = b.fmt("{s}: no products entry is named \"{s}\"", .{ zigbuildx.packaging.PackageInfo.file_name, options.name }) };
+            return Self{ .problem = b.fmt("{s}: no products entry is named \"{s}\"", .{ zigbuildx.packaging.PackageInfo.file_name, options.name }) };
         };
         const os = options.target.result.os.tag;
         const directory = (Self.directoryFor(b.allocator, &info, product, os) catch @panic("OOM")) orelse {
-            return .{ .problem = b.fmt("{s}: no install directory for {s}; Install covers macOS, Windows and Linux", .{ product.name, @tagName(os) }) };
+            return Self{ .problem = b.fmt("{s}: no install directory for {s}; Install covers macOS, Windows and Linux", .{ product.name, @tagName(os) }) };
         };
-        return .{ .product = product, .directory = directory };
+        return Self{ .product = product, .directory = directory };
     }
 
     /// Returns a product's install directory on one OS, from `package.zon`'s `.paths.bin` or zigbuildx's layout.
@@ -47,7 +49,9 @@ pub const InstallLookup = struct {
         const layout = mod.InstallLayout.default;
         // Linux's applications share `bin` with commands; macOS's and Windows' have places of their own.
         const moved = info.paths.bin.len != 0 and (product.type == .binary or (product.type == .application and os == .linux));
-        if (moved and layout.template(product.type, os) != null) return try zigbuildx.packaging.PackagePaths.fill(allocator, info.paths.bin, info.product_slug, info.name, os == .windows);
+        if (moved and layout.template(product.type, os) != null) {
+            return try zigbuildx.packaging.PackagePaths.fill(allocator, info.paths.bin, info.product_slug, info.name, os == .windows);
+        }
         return layout.directory(allocator, product.type, os, product.name, info.productFolder());
     }
 };
@@ -72,6 +76,8 @@ test "directoryFor moves binaries and Linux's applications to package.zon's bin"
         .{ &moved, daemon, .linux, "~/.local/share/acme" },
         .{ &plain, cli, .macos, "~/.local/bin" },
     };
-    for (cases) |case| try std.testing.expectEqualStrings(case[3], (try InstallLookup.directoryFor(allocator, case[0], case[1], case[2])).?);
+    for (cases) |case| {
+        try std.testing.expectEqualStrings(case[3], (try InstallLookup.directoryFor(allocator, case[0], case[1], case[2])).?);
+    }
     try std.testing.expectEqual(null, try InstallLookup.directoryFor(allocator, &moved, cli, .freebsd));
 }

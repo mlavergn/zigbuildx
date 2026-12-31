@@ -34,7 +34,9 @@ pub const LazyImport = struct {
     /// - `name`: The dependency's field name in that package's `build.zig.zon`.
     /// - Returns: `true` only for a `.path` package missing, or without a `build.zig`.
     fn isMissingPath(comptime root: type, comptime asking_build_zig: type, comptime name: []const u8) bool {
-        if (!@hasDecl(root, "dependencies")) return false;
+        if (!@hasDecl(root, "dependencies")) {
+            return false;
+        }
         const table = root.dependencies;
         // As `Deps.missingSibling`: comparing every package's whole key runs past the default quota.
         @setEvalBranchQuota(1000 + @typeInfo(table.packages).@"struct".decl_names.len * mod.PackageTable.branches_per_package);
@@ -45,7 +47,9 @@ pub const LazyImport = struct {
         const package = @field(table.packages, key);
         // The table cannot tell a missing directory from one without a `build.zig`; `Deps.missingSibling` treats them alike.
         // Present, or a lazy `.url` not fetched yet: std's to import or to fetch. Comptime, so `build_root` below is read only when declared.
-        if (comptime @hasDecl(package, "build_zig") or mod.PackageTable.isUnfetched(package)) return false;
+        if (comptime @hasDecl(package, "build_zig") or mod.PackageTable.isUnfetched(package)) {
+            return false;
+        }
         // A fetched package without a `build.zig` never will have one: std's compile error says so.
         return !mod.PackageTable.isFetched(package.build_root, key);
     }
@@ -58,7 +62,9 @@ pub const LazyImport = struct {
     fn askingKey(comptime table: type, comptime asking_build_zig: type) []const u8 {
         inline for (@typeInfo(table.packages).@"struct".decl_names) |key| {
             const package = @field(table.packages, key);
-            if (@hasDecl(package, "build_zig") and package.build_zig == asking_build_zig) return key;
+            if (@hasDecl(package, "build_zig") and package.build_zig == asking_build_zig) {
+                return key;
+            }
         }
         return "";
     }
@@ -91,7 +97,7 @@ test {
 
 /// A build runner's package table for the `lazyImport` tests: the shapes the
 /// runner generates, one of each kind of entry.
-const LazyImportFixture = struct {
+const TestLazyImport = struct {
     const Self = @This();
 
     /// The `build.zig` of the package the tests ask from.
@@ -179,33 +185,31 @@ const LazyImportFixture = struct {
 };
 
 test "lazyImport answers null only for a missing .path dependency" {
-    const Fixture = LazyImportFixture;
-    try std.testing.expect(LazyImport.isMissingPath(Fixture.Root, Fixture.RootBuild, "missing"));
-    try std.testing.expect(!LazyImport.isMissingPath(Fixture.Root, Fixture.RootBuild, "present"));
+    try std.testing.expect(LazyImport.isMissingPath(TestLazyImport.Root, TestLazyImport.RootBuild, "missing"));
+    try std.testing.expect(!LazyImport.isMissingPath(TestLazyImport.Root, TestLazyImport.RootBuild, "present"));
     // A lazy `.url` not fetched yet is std's: null, and fetched before the re-run.
-    try std.testing.expect(!LazyImport.isMissingPath(Fixture.Root, Fixture.RootBuild, "lazy"));
+    try std.testing.expect(!LazyImport.isMissingPath(TestLazyImport.Root, TestLazyImport.RootBuild, "lazy"));
     // A fetched package without a `build.zig` is std's, whose compile error says so.
-    try std.testing.expect(!LazyImport.isMissingPath(Fixture.Root, Fixture.RootBuild, "csrc"));
+    try std.testing.expect(!LazyImport.isMissingPath(TestLazyImport.Root, TestLazyImport.RootBuild, "csrc"));
     // A name the manifest lacks is std's, which names the manifest.
-    try std.testing.expect(!LazyImport.isMissingPath(Fixture.Root, Fixture.RootBuild, "unknown"));
+    try std.testing.expect(!LazyImport.isMissingPath(TestLazyImport.Root, TestLazyImport.RootBuild, "unknown"));
 }
 
 test "lazyImport resolves a name in the asking package's own manifest" {
-    const Fixture = LazyImportFixture;
     // `mine` is the asking package's name for the missing `.path`; the root has no such name.
-    try std.testing.expect(LazyImport.isMissingPath(Fixture.Root, Fixture.AskingBuild, "mine"));
-    try std.testing.expect(!LazyImport.isMissingPath(Fixture.Root, Fixture.RootBuild, "mine"));
+    try std.testing.expect(LazyImport.isMissingPath(TestLazyImport.Root, TestLazyImport.AskingBuild, "mine"));
+    try std.testing.expect(!LazyImport.isMissingPath(TestLazyImport.Root, TestLazyImport.RootBuild, "mine"));
 }
 
 test "lazyImport leaves everything to std outside a build runner" {
     const NotARunner = struct {
         const Self = @This();
     };
-    try std.testing.expect(!LazyImport.isMissingPath(NotARunner, LazyImportFixture.RootBuild, "missing"));
+    try std.testing.expect(!LazyImport.isMissingPath(NotARunner, TestLazyImport.RootBuild, "missing"));
 }
 
 test "askingKey finds the asking package, and an empty key for the root" {
-    const table = LazyImportFixture.Root.dependencies;
-    try std.testing.expectEqualStrings("../asking", comptime LazyImport.askingKey(table, LazyImportFixture.AskingBuild));
-    try std.testing.expectEqualStrings("", comptime LazyImport.askingKey(table, LazyImportFixture.RootBuild));
+    const table = TestLazyImport.Root.dependencies;
+    try std.testing.expectEqualStrings("../asking", comptime LazyImport.askingKey(table, TestLazyImport.AskingBuild));
+    try std.testing.expectEqualStrings("", comptime LazyImport.askingKey(table, TestLazyImport.RootBuild));
 }

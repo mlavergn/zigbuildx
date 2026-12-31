@@ -1,5 +1,5 @@
 const std = @import("std");
-const log = std.log.scoped(.zigbuildx_install);
+const log = std.log.scoped(.zigbuildx_user_install_run);
 const builtin = @import("builtin");
 const zigbuildx = @import("../module.zig");
 const mod = @import("module.zig");
@@ -35,13 +35,17 @@ const UserInstallItem = struct {
             if (std.mem.startsWith(u8, arg, prefix)) {
                 const rest = arg[prefix.len..];
                 const equals = std.mem.findScalar(u8, rest, '=') orelse return null;
-                if (equals + 1 == rest.len or !Self.isDest(rest[0..equals])) return null;
-                return .{ .kind = kind, .dest = rest[0..equals], .source = rest[equals + 1 ..] };
+                if (equals + 1 == rest.len or !Self.isDest(rest[0..equals])) {
+                    return null;
+                }
+                return Self{ .kind = kind, .dest = rest[0..equals], .source = rest[equals + 1 ..] };
             }
         }
         const touch = "--touch=";
-        if (!std.mem.startsWith(u8, arg, touch) or !Self.isDest(arg[touch.len..])) return null;
-        return .{ .kind = .touch, .dest = arg[touch.len..], .source = "" };
+        if (!std.mem.startsWith(u8, arg, touch) or !Self.isDest(arg[touch.len..])) {
+            return null;
+        }
+        return Self{ .kind = .touch, .dest = arg[touch.len..], .source = "" };
     }
 
     /// Reports whether `dest` stays in the install directory, or the one above it (Linux's `../share`).
@@ -80,9 +84,13 @@ pub const UserInstallRun = struct {
     pub fn command(process_init: std.process.Init, args: []const [:0]const u8) !void {
         const allocator = process_init.arena.allocator();
         const io = process_init.io;
-        if (args.len < 3) return Self.badArguments();
+        if (args.len < 3) {
+            return Self.badArguments();
+        }
         var items: std.ArrayList(UserInstallItem) = .empty;
-        for (args[2..]) |arg| try items.append(allocator, UserInstallItem.parse(arg) orelse return Self.badArguments());
+        for (args[2..]) |arg| {
+            try items.append(allocator, UserInstallItem.parse(arg) orelse return Self.badArguments());
+        }
         const directory = try mod.InstallPath.resolve(allocator, builtin.os.tag, process_init.environ_map, args[1]) orelse {
             log.err("cannot install in {s}: the environment names no home", .{args[1]});
             return error.InstallFailed;
@@ -93,7 +101,9 @@ pub const UserInstallRun = struct {
                 log.err("cannot install {s}: {t}", .{ dest, err });
                 return error.InstallFailed;
             };
-            if (item.kind != .touch) log.info("installed {s}", .{dest});
+            if (item.kind != .touch) {
+                log.info("installed {s}", .{dest});
+            }
         }
     }
 
@@ -110,7 +120,9 @@ pub const UserInstallRun = struct {
             .file => try Self.installFile(allocator, io, item.source, dest, builtin.os.tag == .windows),
             .tree => try Self.installTree(allocator, io, item.source, dest),
             // A layout with no icons yet has nothing to touch.
-            .touch => if (try zigbuildx.core.File.exists(io, dest)) try std.Io.Dir.cwd().setTimestampsNow(io, dest, .{}),
+            .touch => if (try zigbuildx.core.File.exists(io, dest)) {
+                try std.Io.Dir.cwd().setTimestampsNow(io, dest, .{});
+            },
         }
     }
 
@@ -127,7 +139,9 @@ pub const UserInstallRun = struct {
         try zigbuildx.core.File.createParentDir(io, dest);
         cwd.copyFile(source, cwd, dest, io, .{}) catch |err| switch (err) {
             error.AccessDenied, error.FileBusy => {
-                if (!rename_busy or !try zigbuildx.core.File.exists(io, dest)) return err;
+                if (!rename_busy or !try zigbuildx.core.File.exists(io, dest)) {
+                    return err;
+                }
                 const aside = try Self.renameAside(allocator, io, dest);
                 cwd.copyFile(source, cwd, dest, io, .{}) catch |retry_err| {
                     // Put the old file back, so the program is still installed.
@@ -174,9 +188,13 @@ pub const UserInstallRun = struct {
         try cwd.deleteTree(io, old);
         try zigbuildx.core.File.copyTree(allocator, io, source, fresh, &.{});
         const replacing = try zigbuildx.core.File.exists(io, dest);
-        if (replacing) try cwd.rename(dest, cwd, old, io);
+        if (replacing) {
+            try cwd.rename(dest, cwd, old, io);
+        }
         cwd.rename(fresh, cwd, dest, io) catch |err| {
-            if (replacing) cwd.rename(old, cwd, dest, io) catch |restore_err| log.warn("the old {s} stays at {s}: {t}", .{ dest, old, restore_err });
+            if (replacing) {
+                cwd.rename(old, cwd, dest, io) catch |restore_err| log.warn("the old {s} stays at {s}: {t}", .{ dest, old, restore_err });
+            }
             return err;
         };
         try cwd.deleteTree(io, old);
@@ -227,11 +245,13 @@ test "install-user copies files fresh, replaces a tree whole and touches what ex
     try tmp.dir.createDirPath(io, "home/share/icons/hicolor");
     const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     var environ_map = std.process.Environ.Map.init(allocator);
-    try environ_map.put(if (builtin.os.tag == .windows) "USERPROFILE" else "HOME", try std.Io.Dir.path.join(allocator, &.{ root, "home" }));
+    const home_variable = if (builtin.os.tag == .windows) "USERPROFILE" else "HOME";
+    try environ_map.put(home_variable, try std.Io.Dir.path.join(allocator, &.{ root, "home" }));
     const source = try std.Io.Dir.path.join(allocator, &.{ root, "source" });
+    const directory = if (builtin.os.tag == .windows) "%USERPROFILE%\\bin" else "~/bin";
     const args = [_][:0]const u8{
         "install-user",
-        if (builtin.os.tag == .windows) "%USERPROFILE%\\bin" else "~/bin",
+        directory,
         try std.mem.concatWithSentinel(allocator, u8, &.{ "--file=hello=", source, "/hello" }, 0),
         try std.mem.concatWithSentinel(allocator, u8, &.{ "--file=../share/applications/hello.desktop=", source, "/hello" }, 0),
         try std.mem.concatWithSentinel(allocator, u8, &.{ "--tree=Hello.app=", source, "/Hello.app" }, 0),

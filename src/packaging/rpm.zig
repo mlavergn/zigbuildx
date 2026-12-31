@@ -177,7 +177,12 @@ const RpmHeader = struct {
     /// - `text`: The string.
     /// - Returns: Allocation errors.
     fn addString(self: *Self, tag: u32, text: []const u8) !void {
-        try self.entries.append(self.allocator, .{ .tag = tag, .kind = .string, .count = 1, .data = try std.mem.concat(self.allocator, u8, &.{ text, "\x00" }) });
+        try self.entries.append(self.allocator, RpmEntry{
+            .tag = tag,
+            .kind = .string,
+            .count = 1,
+            .data = try std.mem.concat(self.allocator, u8, &.{ text, "\x00" }),
+        });
     }
 
     /// Adds a string translated into the header's one locale, `C`.
@@ -187,7 +192,12 @@ const RpmHeader = struct {
     /// - `text`: The string.
     /// - Returns: Allocation errors.
     fn addI18n(self: *Self, tag: u32, text: []const u8) !void {
-        try self.entries.append(self.allocator, .{ .tag = tag, .kind = .i18nString, .count = 1, .data = try std.mem.concat(self.allocator, u8, &.{ text, "\x00" }) });
+        try self.entries.append(self.allocator, RpmEntry{
+            .tag = tag,
+            .kind = .i18nString,
+            .count = 1,
+            .data = try std.mem.concat(self.allocator, u8, &.{ text, "\x00" }),
+        });
     }
 
     /// Adds a list of strings.
@@ -202,7 +212,12 @@ const RpmHeader = struct {
             try data.appendSlice(self.allocator, text);
             try data.append(self.allocator, 0);
         }
-        try self.entries.append(self.allocator, .{ .tag = tag, .kind = .stringArray, .count = @intCast(texts.len), .data = data.items });
+        try self.entries.append(self.allocator, RpmEntry{
+            .tag = tag,
+            .kind = .stringArray,
+            .count = @intCast(texts.len),
+            .data = data.items,
+        });
     }
 
     /// Adds 32-bit integers.
@@ -213,8 +228,15 @@ const RpmHeader = struct {
     /// - Returns: Allocation errors.
     fn addInt32s(self: *Self, tag: u32, values: []const u32) !void {
         const data = try self.allocator.alloc(u8, values.len * 4);
-        for (values, 0..) |value, i| std.mem.writeInt(u32, data[i * 4 ..][0..4], value, .big);
-        try self.entries.append(self.allocator, .{ .tag = tag, .kind = .int32, .count = @intCast(values.len), .data = data });
+        for (values, 0..) |value, i| {
+            std.mem.writeInt(u32, data[i * 4 ..][0..4], value, .big);
+        }
+        try self.entries.append(self.allocator, RpmEntry{
+            .tag = tag,
+            .kind = .int32,
+            .count = @intCast(values.len),
+            .data = data,
+        });
     }
 
     /// Adds 16-bit integers.
@@ -225,8 +247,15 @@ const RpmHeader = struct {
     /// - Returns: Allocation errors.
     fn addInt16s(self: *Self, tag: u32, values: []const u16) !void {
         const data = try self.allocator.alloc(u8, values.len * 2);
-        for (values, 0..) |value, i| std.mem.writeInt(u16, data[i * 2 ..][0..2], value, .big);
-        try self.entries.append(self.allocator, .{ .tag = tag, .kind = .int16, .count = @intCast(values.len), .data = data });
+        for (values, 0..) |value, i| {
+            std.mem.writeInt(u16, data[i * 2 ..][0..2], value, .big);
+        }
+        try self.entries.append(self.allocator, RpmEntry{
+            .tag = tag,
+            .kind = .int16,
+            .count = @intCast(values.len),
+            .data = data,
+        });
     }
 
     /// Adds raw bytes.
@@ -236,7 +265,12 @@ const RpmHeader = struct {
     /// - `bytes`: The bytes.
     /// - Returns: Allocation errors.
     fn addBin(self: *Self, tag: u32, bytes: []const u8) !void {
-        try self.entries.append(self.allocator, .{ .tag = tag, .kind = .bin, .count = @intCast(bytes.len), .data = try self.allocator.dupe(u8, bytes) });
+        try self.entries.append(self.allocator, RpmEntry{
+            .tag = tag,
+            .kind = .bin,
+            .count = @intCast(bytes.len),
+            .data = try self.allocator.dupe(u8, bytes),
+        });
     }
 
     /// Encodes the header: magic, counts, the region entry and the sorted index, then the data store.
@@ -279,7 +313,9 @@ const RpmHeader = struct {
     /// - `count`: How many values it holds.
     /// - Returns: Allocation errors.
     fn appendEntry(allocator: std.mem.Allocator, list: *std.ArrayList(u8), tag: u32, kind: u32, offset: u32, count: u32) !void {
-        for ([_]u32{ tag, kind, offset, count }) |value| try Self.appendInt(allocator, list, value);
+        for ([_]u32{ tag, kind, offset, count }) |value| {
+            try Self.appendInt(allocator, list, value);
+        }
     }
 
     /// Appends a big-endian 32-bit integer.
@@ -368,7 +404,9 @@ pub const Rpm = struct {
     pub fn pack(allocator: std.mem.Allocator, info: *const mod.PackageInfo, version: []const u8, package_arch: []const u8, payload: *const mod.Payload) ![]u8 {
         var owned: std.ArrayList(mod.PayloadFile) = .empty;
         for (payload.entries) |entry| {
-            if (!entry.is_directory or std.mem.eql(u8, std.Io.Dir.path.basenamePosix(entry.path), info.name)) try owned.append(allocator, entry);
+            if (!entry.is_directory or std.mem.eql(u8, std.Io.Dir.path.basenamePosix(entry.path), info.name)) {
+                try owned.append(allocator, entry);
+            }
         }
         const archive = try Self.cpio(allocator, owned.items);
         const compressed = try mod.Payload.gzip(allocator, archive);
@@ -449,7 +487,9 @@ pub const Rpm = struct {
         try header.addString(@backingInt(RpmTag.license), info.license);
         try header.addString(@backingInt(RpmTag.packager), info.maintainer);
         try header.addI18n(@backingInt(RpmTag.group), "Unspecified");
-        if (info.homepage.len != 0) try header.addString(@backingInt(RpmTag.url), info.homepage);
+        if (info.homepage.len != 0) {
+            try header.addString(@backingInt(RpmTag.url), info.homepage);
+        }
         try header.addString(@backingInt(RpmTag.os), "linux");
         try header.addString(@backingInt(RpmTag.arch), rpm_arch);
         // Its presence is what marks a binary package; rpm treats one without it as a source package.
@@ -478,7 +518,8 @@ pub const Rpm = struct {
                 digests[i] = try allocator.dupe(u8, &std.fmt.bytesToHex(digest, .lower));
             }
             const slash = std.mem.findScalarLast(u8, file.path, '/');
-            const dir = try allocator.print("/{s}", .{if (slash) |at| file.path[0 .. at + 1] else ""});
+            const parent = if (slash) |at| file.path[0 .. at + 1] else "";
+            const dir = try allocator.print("/{s}", .{parent});
             base_names[i] = if (slash) |at| file.path[at + 1 ..] else file.path;
             const slot = try dir_index.getOrPut(allocator, dir);
             if (!slot.found_existing) {
@@ -517,7 +558,9 @@ pub const Rpm = struct {
         var require_versions: std.ArrayList([]const u8) = .empty;
         for (rpmlib_features ++ [_][2][]const u8{tilde_feature}, 0..) |feature, i| {
             // The tilde feature, last, only when the version uses one.
-            if (i == rpmlib_features.len and std.mem.findScalar(u8, version, '~') == null) break;
+            if (i == rpmlib_features.len and std.mem.findScalar(u8, version, '~') == null) {
+                break;
+            }
             try require_names.append(allocator, feature[0]);
             try require_flags.append(allocator, sense_rpmlib | sense_less | sense_equal);
             try require_versions.append(allocator, feature[1]);
@@ -571,9 +614,15 @@ pub const Rpm = struct {
     /// - `rpm_arch`: The rpm architecture.
     /// - Returns: Its number: 1 for the x86 family, 12 for ARM, 19 for AArch64, 22 for RISC-V.
     fn archNumber(rpm_arch: []const u8) u16 {
-        if (std.mem.eql(u8, rpm_arch, "aarch64")) return 19;
-        if (std.mem.eql(u8, rpm_arch, "armv7hl")) return 12;
-        if (std.mem.eql(u8, rpm_arch, "riscv64")) return 22;
+        if (std.mem.eql(u8, rpm_arch, "aarch64")) {
+            return 19;
+        }
+        if (std.mem.eql(u8, rpm_arch, "armv7hl")) {
+            return 12;
+        }
+        if (std.mem.eql(u8, rpm_arch, "riscv64")) {
+            return 22;
+        }
         return 1;
     }
 
@@ -586,7 +635,8 @@ pub const Rpm = struct {
         var out = std.Io.Writer.Allocating.init(allocator);
         for (files, 0..) |file, i| {
             const name = try allocator.print("./{s}", .{file.path});
-            Self.cpioEntry(&out.writer, @intCast(i + 1), Self.cpioMode(file), if (file.is_directory) 2 else 1, name, file.bytes) catch return error.OutOfMemory;
+            const link_count: u32 = if (file.is_directory) 2 else 1;
+            Self.cpioEntry(&out.writer, @intCast(i + 1), Self.cpioMode(file), link_count, name, file.bytes) catch return error.OutOfMemory;
         }
         Self.cpioEntry(&out.writer, 0, 0, 1, cpio_trailer, "") catch return error.OutOfMemory;
         return out.toOwnedSlice();
@@ -619,7 +669,8 @@ pub const Rpm = struct {
     /// - `file`: The entry.
     /// - Returns: `0o040000` or `0o100000` with the permission bits.
     fn cpioMode(file: mod.PayloadFile) u32 {
-        return (if (file.is_directory) @as(u32, 0o040000) else 0o100000) | file.mode;
+        const kind: u32 = if (file.is_directory) 0o040000 else 0o100000;
+        return kind | file.mode;
     }
 
     /// Returns a requirement's comparison as rpm's sense flags.
@@ -628,9 +679,15 @@ pub const Rpm = struct {
     /// - Returns: The flags; 0 for none.
     fn senseOf(operator: []const u8) u32 {
         var flags: u32 = 0;
-        if (std.mem.findScalar(u8, operator, '<') != null) flags |= sense_less;
-        if (std.mem.findScalar(u8, operator, '>') != null) flags |= sense_greater;
-        if (std.mem.findScalar(u8, operator, '=') != null) flags |= sense_equal;
+        if (std.mem.findScalar(u8, operator, '<') != null) {
+            flags |= sense_less;
+        }
+        if (std.mem.findScalar(u8, operator, '>') != null) {
+            flags |= sense_greater;
+        }
+        if (std.mem.findScalar(u8, operator, '=') != null) {
+            flags |= sense_equal;
+        }
         return flags;
     }
 
@@ -674,7 +731,9 @@ const TestHeader = struct {
     /// - `region_tag`: The tag its region must have.
     /// - Returns: The header; `error.InvalidHeader` when it does not read as one.
     fn read(allocator: std.mem.Allocator, bytes: []const u8, region_tag: u32) !Self {
-        if (!std.mem.eql(u8, bytes[0..8], &RpmHeader.magic)) return error.InvalidHeader;
+        if (!std.mem.eql(u8, bytes[0..8], &RpmHeader.magic)) {
+            return error.InvalidHeader;
+        }
         const count = std.mem.readInt(u32, bytes[8..12], .big);
         const store_size = std.mem.readInt(u32, bytes[12..16], .big);
         const store = bytes[16 + count * 16 ..][0..store_size];
@@ -687,26 +746,41 @@ const TestHeader = struct {
             const offset = std.mem.readInt(u32, at[8..12], .big);
             const entry_count = std.mem.readInt(u32, at[12..16], .big);
             if (i == 0) {
-                if (tag != region_tag or kind != 7 or entry_count != 16 or offset + 16 != store_size) return error.InvalidHeader;
+                if (tag != region_tag or kind != 7 or entry_count != 16 or offset + 16 != store_size) {
+                    return error.InvalidHeader;
+                }
                 const trailer = store[offset..][0..16];
-                if (std.mem.readInt(u32, trailer[0..4], .big) != region_tag) return error.InvalidHeader;
-                if (std.mem.readInt(i32, trailer[8..12], .big) != -@as(i32, @intCast(count * 16))) return error.InvalidHeader;
+                if (std.mem.readInt(u32, trailer[0..4], .big) != region_tag) {
+                    return error.InvalidHeader;
+                }
+                if (std.mem.readInt(i32, trailer[8..12], .big) != -@as(i32, @intCast(count * 16))) {
+                    return error.InvalidHeader;
+                }
                 continue;
             }
             const rpm_type: RpmType = @fromBackingInt(@intCast(kind));
-            if (offset % rpm_type.alignment() != 0 or offset < previous_end) return error.InvalidHeader;
+            if (offset % rpm_type.alignment() != 0 or offset < previous_end) {
+                return error.InvalidHeader;
+            }
             const end = switch (rpm_type) {
                 .int16 => offset + entry_count * 2,
                 .int32 => offset + entry_count * 4,
                 .bin => offset + entry_count,
                 .string, .i18nString, .stringArray => end: {
                     var at_end: usize = offset;
-                    for (0..entry_count) |_| at_end = std.mem.findScalarPos(u8, store, at_end, 0).? + 1;
+                    for (0..entry_count) |_| {
+                        at_end = std.mem.findScalarPos(u8, store, at_end, 0).? + 1;
+                    }
                     break :end @as(u32, @intCast(at_end));
                 },
             };
             previous_end = end;
-            try self.entries.put(allocator, tag, .{ .tag = tag, .kind = rpm_type, .count = entry_count, .data = store[offset..end] });
+            try self.entries.put(allocator, tag, .{
+                .tag = tag,
+                .kind = rpm_type,
+                .count = entry_count,
+                .data = store[offset..end],
+            });
         }
         return self;
     }

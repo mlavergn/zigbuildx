@@ -55,21 +55,33 @@ pub const App = struct {
     /// - Returns: The `<name>.app` directory, or null when the target is not macOS.
     pub fn addBundle(b: *std.Build, options: mod.AppBundle) ?std.Build.LazyPath {
         const target = Self.targetOf(b, options);
-        if (target.result.os.tag != .macos) return null;
+        if (target.result.os.tag != .macos) {
+            return null;
+        }
         const bundle = b.fmt("{s}.app", .{options.name});
         const contents = b.fmt("{s}/Contents", .{bundle});
         const files = b.addWriteFiles();
         files.step.name = b.fmt("app bundle {s}", .{bundle});
-        if (Self.addProblemFail(b, options)) |fail| files.step.dependOn(fail);
+        if (Self.addProblemFail(b, options)) |fail| {
+            files.step.dependOn(fail);
+        }
         // A version the check refuses still writes a plist; the failure above stops the build first.
         const version = Self.bundleVersion(options.version) orelse options.version;
         const macos_min = Self.macosMin(b.allocator, target.query) catch @panic("OOM");
         _ = files.add(b.fmt("{s}/Info.plist", .{contents}), Self.plistText(b.allocator, options, version, macos_min) catch @panic("OOM"));
         _ = files.addCopyFile(options.exe.getEmittedBin(), b.fmt("{s}/MacOS/{s}", .{ contents, options.name }));
-        if (options.icns) |icns| _ = files.addCopyFile(icns, b.fmt("{s}/Resources/{s}.icns", .{ contents, options.name }));
-        for (options.resources) |file| _ = files.addCopyFile(file.path, b.fmt("{s}/Resources/{s}", .{ contents, file.name }));
-        for (options.frameworks) |file| _ = files.addCopyFile(file.path, b.fmt("{s}/Frameworks/{s}", .{ contents, file.name }));
-        if (options.frameworks.len != 0) zigbuildx.core.RPath.addOnce(options.exe.root_module, Self.frameworks_rpath);
+        if (options.icns) |icns| {
+            _ = files.addCopyFile(icns, b.fmt("{s}/Resources/{s}.icns", .{ contents, options.name }));
+        }
+        for (options.resources) |file| {
+            _ = files.addCopyFile(file.path, b.fmt("{s}/Resources/{s}", .{ contents, file.name }));
+        }
+        for (options.frameworks) |file| {
+            _ = files.addCopyFile(file.path, b.fmt("{s}/Frameworks/{s}", .{ contents, file.name }));
+        }
+        if (options.frameworks.len != 0) {
+            zigbuildx.core.RPath.addOnce(options.exe.root_module, Self.frameworks_rpath);
+        }
         return files.getDirectory().path(b, bundle);
     }
 
@@ -93,7 +105,9 @@ pub const App = struct {
             .linux => return Self.addLinuxInstall(b, options),
             else => {
                 const install = b.addInstallArtifact(options.exe, .{});
-                if (Self.addProblemFail(b, options)) |fail| install.step.dependOn(fail);
+                if (Self.addProblemFail(b, options)) |fail| {
+                    install.step.dependOn(fail);
+                }
                 return &install.step;
             },
         }
@@ -108,7 +122,9 @@ pub const App = struct {
         const file_name = options.linuxName(b.allocator) catch @panic("OOM");
         const files = b.addWriteFiles();
         files.step.name = b.fmt("desktop entry {s}", .{file_name});
-        if (Self.addProblemFail(b, options)) |fail| files.step.dependOn(fail);
+        if (Self.addProblemFail(b, options)) |fail| {
+            files.step.dependOn(fail);
+        }
         return files.add(b.fmt("{s}.desktop", .{file_name}), Self.desktopText(b.allocator, options) catch @panic("OOM"));
     }
 
@@ -117,7 +133,9 @@ pub const App = struct {
     /// - `name`: The name.
     /// - Returns: `true` when it is non-empty, not `.` or `..`, and holds no slash, backslash, quote, backtick, `$`, `%` or line break.
     pub fn isValidName(name: []const u8) bool {
-        if (name.len == 0 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return false;
+        if (name.len == 0 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) {
+            return false;
+        }
         return std.mem.findAny(u8, name, Self.name_forbidden) == null;
     }
 
@@ -129,8 +147,14 @@ pub const App = struct {
         var count: usize = 0;
         var parts = std.mem.splitScalar(u8, identifier, '.');
         while (parts.next()) |part| : (count += 1) {
-            if (part.len == 0) return false;
-            for (part) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '-') return false;
+            if (part.len == 0) {
+                return false;
+            }
+            for (part) |byte| {
+                if (!std.ascii.isAlphanumeric(byte) and byte != '-') {
+                    return false;
+                }
+            }
         }
         return count >= 2;
     }
@@ -162,7 +186,9 @@ pub const App = struct {
     /// - `file_name`: The file's path in the bundle.
     /// - Returns: The message, or null when nothing is wrong; allocation errors.
     pub fn bundleFileProblem(allocator: std.mem.Allocator, name: []const u8, file_name: []const u8) !?[]u8 {
-        if (zigbuildx.core.File.isContainedPath(file_name)) return null;
+        if (zigbuildx.core.File.isContainedPath(file_name)) {
+            return null;
+        }
         return try allocator.print("{s}: bundle file name \"{s}\" must be a relative path with no . or .. part", .{ name, file_name });
     }
 
@@ -175,8 +201,14 @@ pub const App = struct {
         var parts = std.mem.splitScalar(u8, numbers, '.');
         var count: usize = 0;
         while (parts.next()) |part| : (count += 1) {
-            if (part.len == 0 or count == Self.max_version_numbers) return null;
-            for (part) |c| if (!std.ascii.isDigit(c)) return null;
+            if (part.len == 0 or count == Self.max_version_numbers) {
+                return null;
+            }
+            for (part) |c| {
+                if (!std.ascii.isDigit(c)) {
+                    return null;
+                }
+            }
         }
         return numbers;
     }
@@ -193,7 +225,9 @@ pub const App = struct {
             .semver => |semver| semver,
             .none, .windows => return null,
         };
-        if (version.patch == 0) return try allocator.print("{d}.{d}", .{ version.major, version.minor });
+        if (version.patch == 0) {
+            return try allocator.print("{d}.{d}", .{ version.major, version.minor });
+        }
         return try allocator.print("{d}.{d}.{d}", .{ version.major, version.minor, version.patch });
     }
 
@@ -203,7 +237,9 @@ pub const App = struct {
     /// - `text`: The text.
     /// - Returns: The text; allocation errors.
     pub fn lineTerminated(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
-        if (text.len == 0 or text[text.len - 1] == '\n') return text;
+        if (text.len == 0 or text[text.len - 1] == '\n') {
+            return text;
+        }
         return allocator.print("{s}\n", .{text});
     }
 
@@ -215,13 +251,15 @@ pub const App = struct {
     pub fn xmlEscaped(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
         var escaped: std.ArrayList(u8) = .empty;
         errdefer escaped.deinit(allocator);
-        for (text) |c| try escaped.appendSlice(allocator, switch (c) {
-            '&' => "&amp;",
-            '<' => "&lt;",
-            '>' => "&gt;",
-            '"' => "&quot;",
-            else => &.{c},
-        });
+        for (text) |c| {
+            try escaped.appendSlice(allocator, switch (c) {
+                '&' => "&amp;",
+                '<' => "&lt;",
+                '>' => "&gt;",
+                '"' => "&quot;",
+                else => &.{c},
+            });
+        }
         return escaped.toOwnedSlice(allocator);
     }
 
@@ -241,12 +279,16 @@ pub const App = struct {
         const install_desktop = b.addInstallFile(desktop, applications);
         install.step.dependOn(&install_desktop.step);
         const install_icon = if (options.png) |png| b.addInstallFile(png, Self.linuxPath(b.allocator, subdir, options.linuxIconPath(b.allocator) catch @panic("OOM")) catch @panic("OOM")) else null;
-        if (install_icon) |icon| install.step.dependOn(&icon.step);
+        if (install_icon) |icon| {
+            install.step.dependOn(&icon.step);
+        }
         // Every install waits on the failure, or bad options would still install the desktop entry and icon.
         if (Self.addProblemFail(b, options)) |fail| {
             install.step.dependOn(fail);
             install_desktop.step.dependOn(fail);
-            if (install_icon) |icon| icon.step.dependOn(fail);
+            if (install_icon) |icon| {
+                icon.step.dependOn(fail);
+            }
         }
         return &install.step;
     }
@@ -277,7 +319,9 @@ pub const App = struct {
     /// - `path`: The path under it.
     /// - Returns: The path relative to the prefix, `path` itself without a `subdir`; allocation errors.
     fn linuxPath(allocator: std.mem.Allocator, subdir: []const u8, path: []const u8) ![]const u8 {
-        if (subdir.len == 0) return path;
+        if (subdir.len == 0) {
+            return path;
+        }
         return allocator.print("{s}/{s}", .{ subdir, path });
     }
 
@@ -287,12 +331,16 @@ pub const App = struct {
     /// - `options`: The app.
     /// - Returns: The message, or null when nothing is wrong; allocation errors.
     fn problem(allocator: std.mem.Allocator, options: mod.AppBundle) !?[]u8 {
-        if (try Self.bundleProblem(allocator, options.name, options.identifier, options.version)) |message| return message;
+        if (try Self.bundleProblem(allocator, options.name, options.identifier, options.version)) |message| {
+            return message;
+        }
         if (options.linux_name.len != 0 and !Self.isValidName(options.linux_name)) {
             return try allocator.print("{s}: linux_name \"{s}\" must not be . or .., with no / \\ \" ` $ % or line break", .{ options.name, options.linux_name });
         }
         for ([_][]const u8{ options.comment, options.categories, options.mime_types }) |value| {
-            if (std.mem.findAny(u8, value, "\r\n") != null) return try allocator.print("{s}: a desktop entry value holds a line break", .{options.name});
+            if (std.mem.findAny(u8, value, "\r\n") != null) {
+                return try allocator.print("{s}: a desktop entry value holds a line break", .{options.name});
+            }
         }
         if (options.mime_types.len != 0 and options.opens == .nothing) {
             return try allocator.print("{s}: mime_types needs opens, or the app is offered files it is never handed", .{options.name});
@@ -300,9 +348,13 @@ pub const App = struct {
         if (options.linux_subdir.len != 0 and !zigbuildx.core.File.isContainedPath(options.linux_subdir)) {
             return try allocator.print("{s}: linux_subdir \"{s}\" must be a relative path with no . or .. part", .{ options.name, options.linux_subdir });
         }
-        for ([_][]const mod.AppFile{ options.frameworks, options.resources }) |files| for (files) |file| {
-            if (try Self.bundleFileProblem(allocator, options.name, file.name)) |message| return message;
-        };
+        for ([_][]const mod.AppFile{ options.frameworks, options.resources }) |files| {
+            for (files) |file| {
+                if (try Self.bundleFileProblem(allocator, options.name, file.name)) |message| {
+                    return message;
+                }
+            }
+        }
         return null;
     }
 
@@ -382,9 +434,13 @@ pub const App = struct {
         defer allocator.free(file_name);
         const quote = if (std.mem.findAny(u8, file_name, Self.exec_reserved) != null) "\"" else "";
         try text.print(allocator, "Exec={s}{s}{s}{s}\n", .{ quote, file_name, quote, options.opens.execSuffix() });
-        if (options.png != null) try text.print(allocator, "Icon={s}\n", .{file_name});
+        if (options.png != null) {
+            try text.print(allocator, "Icon={s}\n", .{file_name});
+        }
         try text.print(allocator, "StartupWMClass={s}\nTerminal=false\nCategories={s}\n", .{ file_name, options.categories });
-        if (options.mime_types.len != 0) try text.print(allocator, "MimeType={s}\n", .{options.mime_types});
+        if (options.mime_types.len != 0) {
+            try text.print(allocator, "MimeType={s}\n", .{options.mime_types});
+        }
         return text.toOwnedSlice(allocator);
     }
 };
@@ -401,7 +457,12 @@ const TestApp = struct {
     /// - Returns: The app.
     fn bundle() mod.AppBundle {
         // SAFETY: the text builders and checks under test never read `exe`.
-        return .{ .name = "Hello", .identifier = "com.example.hello", .version = "1.2.0", .exe = undefined };
+        return mod.AppBundle{
+            .name = "Hello",
+            .identifier = "com.example.hello",
+            .version = "1.2.0",
+            .exe = undefined,
+        };
     }
 };
 

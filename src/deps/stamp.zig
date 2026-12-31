@@ -28,8 +28,15 @@ pub const Stamp = struct {
         const sha = lines.next() orelse return null;
         const branch = lines.next() orelse return null;
         const checkout = lines.next() orelse return null;
-        if (sha.len == 0 or checkout.len == 0) return null;
-        return .{ .pin = .{ .kind = kind, .value = value }, .sha = sha, .branch = branch, .checkout = checkout };
+        if (sha.len == 0 or checkout.len == 0) {
+            return null;
+        }
+        return Self{
+            .pin = .{ .kind = kind, .value = value },
+            .sha = sha,
+            .branch = branch,
+            .checkout = checkout,
+        };
     }
 
     /// Formats the stamp for its file.
@@ -46,7 +53,12 @@ pub const Stamp = struct {
 // Unit Tests
 
 test "Stamp round-trips" {
-    const stamp = Stamp{ .pin = .{ .kind = .branch, .value = "main" }, .sha = "abc", .branch = "c/main", .checkout = "/x/leaf" };
+    const stamp = Stamp{
+        .pin = .{ .kind = .branch, .value = "main" },
+        .sha = "abc",
+        .branch = "c/main",
+        .checkout = "/x/leaf",
+    };
     const text = try stamp.serialize(std.testing.allocator);
     defer std.testing.allocator.free(text);
     const parsed = Stamp.parse(text).?;

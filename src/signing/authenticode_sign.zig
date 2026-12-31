@@ -51,7 +51,9 @@ pub const AuthenticodeSign = struct {
     /// - Returns: `error.InvalidArguments` on a bad command line, `error.AuthenticodeFailed` with the reason logged; allocation errors.
     pub fn command(process_init: std.process.Init, args: []const [:0]const u8) !void {
         const request = Self.parse(process_init.arena.allocator(), args) catch |err| {
-            if (err == error.InvalidArguments) log.err("{s}", .{Self.usage});
+            if (err == error.InvalidArguments) {
+                log.err("{s}", .{Self.usage});
+            }
             return err;
         };
         Self.run(process_init.gpa, process_init.io, &request) catch |err| {
@@ -75,14 +77,18 @@ pub const AuthenticodeSign = struct {
         defer arena.deinit();
         // Before anyone is asked to approve.
         const programs = try arena.allocator().alloc([]const u8, request.files.items.len);
-        for (request.files.items, programs) |file, *program| program.* = try Self.readUnsigned(arena.allocator(), io, file.in);
+        for (request.files.items, programs) |file, *program| {
+            program.* = try Self.readUnsigned(arena.allocator(), io, file.in);
+        }
         var material = try zigcodesign.secrets.AzureMaterial.forAccount(allocator, io, request.store, request.account);
         defer material.deinit();
         var azure = try zigcodesign.authenticode.AzureSigning.init(allocator, io, material.azureAccount(Self.stall_seconds));
         defer azure.deinit();
         var signer = try zigcodesign.authenticode.AuthenticodeSigner.initAzure(arena.allocator(), io, &azure, request.program, .{ .url = Self.timestamp_url, .stall_seconds = Self.stall_seconds });
         defer signer.deinit();
-        for (request.files.items, programs) |file, program| try Self.signFile(&signer, program, file);
+        for (request.files.items, programs) |file, program| {
+            try Self.signFile(&signer, program, file);
+        }
     }
 
     /// Signs one program, and checks the signature before writing the copy.
@@ -111,7 +117,9 @@ pub const AuthenticodeSign = struct {
         };
         errdefer allocator.free(bytes);
         const layout = zigcodesign.authenticode.PeSignature.layout(bytes) catch return zigcodesign.AppError.fail(error.Authenticode, "{s} is not a Windows program", .{name});
-        if (layout.table != 0) return zigcodesign.AppError.fail(error.Authenticode, "{s} is already signed", .{name});
+        if (layout.table != 0) {
+            return zigcodesign.AppError.fail(error.Authenticode, "{s} is already signed", .{name});
+        }
         return bytes;
     }
 
@@ -128,11 +136,15 @@ pub const AuthenticodeSign = struct {
             const name = arg[0..split];
             const value = arg[split + 1 ..];
             if (in) |program| {
-                if (!std.mem.eql(u8, name, "--out") or value.len == 0) return error.InvalidArguments;
+                if (!std.mem.eql(u8, name, "--out") or value.len == 0) {
+                    return error.InvalidArguments;
+                }
                 try request.files.append(allocator, .{ .in = program, .out = value });
                 in = null;
             } else if (std.mem.eql(u8, name, "--in")) {
-                if (value.len == 0) return error.InvalidArguments;
+                if (value.len == 0) {
+                    return error.InvalidArguments;
+                }
                 in = value;
             } else if (std.mem.eql(u8, name, "--store")) {
                 request.store = value;
@@ -140,9 +152,13 @@ pub const AuthenticodeSign = struct {
                 request.account = value;
             } else if (std.mem.eql(u8, name, "--program")) {
                 request.program = value;
-            } else return error.InvalidArguments;
+            } else {
+                return error.InvalidArguments;
+            }
         }
-        if (in != null or request.files.items.len == 0 or request.store.len == 0 or request.account.len == 0) return error.InvalidArguments;
+        if (in != null or request.files.items.len == 0 or request.store.len == 0 or request.account.len == 0) {
+            return error.InvalidArguments;
+        }
         return request;
     }
 };
@@ -200,7 +216,11 @@ const TestPrograms = struct {
         try std.testing.expect(std.meta.isError(result));
         var buffer: [AuthenticodeSign.max_reason_bytes]u8 = undefined;
         var writer = std.Io.Writer.fixed(&buffer);
-        if (result) |_| unreachable else |err| try zigcodesign.AppError.describe(err, &writer);
+        if (result) |_| {
+            unreachable;
+        } else |err| {
+            try zigcodesign.AppError.describe(err, &writer);
+        }
         if (std.mem.find(u8, writer.buffered(), text) == null) {
             log.warn("\"{s}\" is not in: {s}", .{ text, writer.buffered() });
             return error.TestExpectedText;
@@ -229,7 +249,9 @@ test "authenticode signing reads its command line" {
         &.{ "authenticode", "--account=x", "--in=one", "--out=1" },
         &.{ "authenticode", "--store=a", "--account=x", "--in=one", "--out=1", "--force" },
         &.{ "authenticode", "--store=a", "--account=x", "--in=one", "--out=1", "--other=1" },
-    }) |bad| try std.testing.expectError(error.InvalidArguments, AuthenticodeSign.parse(allocator, bad));
+    }) |bad| {
+        try std.testing.expectError(error.InvalidArguments, AuthenticodeSign.parse(allocator, bad));
+    }
 }
 
 test "authenticode signing writes a program Azure signed, and leaves nothing when it cannot be time-stamped" {

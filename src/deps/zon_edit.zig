@@ -18,7 +18,9 @@ pub const ZonEdit = struct {
     pub fn replaceDependency(allocator: std.mem.Allocator, source: [:0]const u8, name: []const u8, value: []const u8) !?[:0]u8 {
         var tree = try std.zig.Ast.parse(allocator, source, .{ .mode = .zon });
         defer tree.deinit(allocator);
-        if (tree.errors.len > 0) return error.InvalidManifest;
+        if (tree.errors.len > 0) {
+            return error.InvalidManifest;
+        }
         const dependencies = Self.field(&tree, tree.rootDecls()[0], "dependencies") orelse return null;
         const node = Self.field(&tree, dependencies, name) orelse return null;
         const start = tree.tokenStart(tree.firstToken(node));
@@ -41,7 +43,9 @@ pub const ZonEdit = struct {
             const token = tree.tokenSlice(tree.firstToken(value) - 2);
             // A name that is no identifier is quoted: `.@"my-dep"`.
             const bare = if (std.mem.startsWith(u8, token, "@\"")) token[2 .. token.len - 1] else token;
-            if (std.mem.eql(u8, bare, name)) return value;
+            if (std.mem.eql(u8, bare, name)) {
+                return value;
+            }
         }
         return null;
     }

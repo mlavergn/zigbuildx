@@ -107,7 +107,14 @@ pub const Stage = struct {
     /// - Returns: The run.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, root: []const u8, zig: []const u8) !Self {
         const work = try std.Io.Dir.path.join(allocator, &.{ root, ".zig-cache", "zigbuildx-dist" });
-        return .{ .allocator = allocator, .io = io, .root = root, .target = root, .zig = zig, .work = work };
+        return Self{
+            .allocator = allocator,
+            .io = io,
+            .root = root,
+            .target = root,
+            .zig = zig,
+            .work = work,
+        };
     }
 
     /// Stages every sibling of the root, its siblings' siblings included, and rewrites the root's manifest in `target` to name them by hash.
@@ -122,20 +129,30 @@ pub const Stage = struct {
         const source = try zigbuildx.core.File.readOptionalZ(self.allocator, self.io, manifest_path, std.Io.Limit.limited(mod.Manifest.max_bytes)) orelse return self.fail("no build.zig.zon in {s}", .{self.target});
         const manifest = mod.Manifest.parse(self.allocator, source) catch return self.fail("cannot parse {s}", .{manifest_path});
         // The root's own problems lead the list.
-        if (self.local) try self.checkRoot(manifest.name);
+        if (self.local) {
+            try self.checkRoot(manifest.name);
+        }
         const edges = try self.collect(manifest, self.root);
         // A copy of the root needs the root's own inside paths too; the root itself already has them.
-        if (self.local and !std.mem.eql(u8, self.target, self.root)) try self.exportInside(manifest);
+        if (self.local and !std.mem.eql(u8, self.target, self.root)) {
+            try self.exportInside(manifest);
+        }
         if (edges.len == 0) {
-            if (self.problems.items.len > 0) return self.failAll();
+            if (self.problems.items.len > 0) {
+                return self.failAll();
+            }
             return;
         }
         // Breadth first, so the root's declarations, then the nearer ones, win; the list grows while it is walked.
         var i: usize = 0;
         while (i < self.nodes.items.len) : (i += 1) try self.prepare(i);
-        if (self.problems.items.len > 0) return self.failAll();
+        if (self.problems.items.len > 0) {
+            return self.failAll();
+        }
         // Depth first: a package's hash covers its manifest, so its siblings are staged and written into it first.
-        for (edges) |edge| try self.stage(edge.node);
+        for (edges) |edge| {
+            try self.stage(edge.node);
+        }
         const rewritten = try self.rewrite(source, edges);
         // Written last, so a failure above leaves the manifest as it was; the backup goes first.
         if (self.backup) {
@@ -144,7 +161,9 @@ pub const Stage = struct {
         }
         try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = manifest_path, .data = rewritten });
         self.rewrote = true;
-        if (self.backup) log.info("rewrote build.zig.zon to build {d} staged siblings; the original is {s}, and zig build dev puts it back", .{ self.nodes.items.len, Self.backup_name });
+        if (self.backup) {
+            log.info("rewrote build.zig.zon to build {d} staged siblings; the original is {s}, and zig build dev puts it back", .{ self.nodes.items.len, Self.backup_name });
+        }
     }
 
     /// Logs why the run failed: the `problem` `fail` recorded, or else the error itself.
@@ -167,17 +186,22 @@ pub const Stage = struct {
     /// - Returns: `git+<scheme>://…#<commit>`; allocation errors.
     pub fn labelOf(allocator: std.mem.Allocator, clone: []const u8, commit: []const u8) ![]const u8 {
         const bare = if (std.mem.startsWith(u8, clone, "git+")) clone["git+".len..] else clone;
-        if (std.mem.find(u8, bare, "://") != null) return allocator.print("git+{s}#{s}", .{ bare, commit });
+        if (std.mem.find(u8, bare, "://") != null) {
+            return allocator.print("git+{s}#{s}", .{ bare, commit });
+        }
         const colon = std.mem.findScalar(u8, bare, ':');
         const slash = std.mem.findScalar(u8, bare, '/');
         // `git@host:org/x.git`, as git reads it: a colon before any slash, and not a Windows drive (`C:`).
-        if (colon) |at| if (at > 1 and (slash == null or at < slash.?)) {
-            return allocator.print("git+ssh://{s}/{s}#{s}", .{ bare[0..at], std.mem.trimStart(u8, bare[at + 1 ..], "/"), commit });
-        };
+        if (colon) |at| {
+            if (at > 1 and (slash == null or at < slash.?)) {
+                return allocator.print("git+ssh://{s}/{s}#{s}", .{ bare[0..at], std.mem.trimStart(u8, bare[at + 1 ..], "/"), commit });
+            }
+        }
         // A local path: Zig rejects scp syntax and backslashes alike as a URI.
         const path = try std.mem.replaceOwned(u8, allocator, bare, "\\", "/");
         defer allocator.free(path);
-        return allocator.print("git+file://{s}{s}#{s}", .{ if (std.mem.startsWith(u8, path, "/")) "" else "/", path, commit });
+        const root_slash = if (std.mem.startsWith(u8, path, "/")) "" else "/";
+        return allocator.print("git+file://{s}{s}#{s}", .{ root_slash, path, commit });
     }
 
     /// Writes the tracked files of `commit` in `checkout` into `dest`.
@@ -224,7 +248,9 @@ pub const Stage = struct {
                 }
                 continue;
             }
-            if (std.mem.eql(u8, resolved, self.root)) return self.fail("{s} depends on the root package; {s} cannot stage a cycle", .{ manifest.name, self.purpose() });
+            if (std.mem.eql(u8, resolved, self.root)) {
+                return self.fail("{s} depends on the root package; {s} cannot stage a cycle", .{ manifest.name, self.purpose() });
+            }
             const node = try self.add(resolved, entry, manifest.name);
             try edges.append(self.allocator, .{ .name = entry.name, .node = node, .lazy = entry.lazy });
         }
@@ -241,20 +267,36 @@ pub const Stage = struct {
     fn add(self: *Self, dir: []const u8, entry: mod.Entry, declared_by: []const u8) !usize {
         const ref = try self.refOf(declared_by, entry);
         for (self.nodes.items, 0..) |node, i| {
-            if (!std.mem.eql(u8, node.dir, dir)) continue;
+            if (!std.mem.eql(u8, node.dir, dir)) {
+                continue;
+            }
             if (ref) |want| {
                 const agrees = if (node.ref) |had| had.satisfies(want) else false;
-                if (!agrees) log.warn("{s} wants {s} at {t} {s}; {s}'s declaration wins", .{ declared_by, node.rel, want.kind, want.value, node.declared_by });
+                if (!agrees) {
+                    log.warn("{s} wants {s} at {t} {s}; {s}'s declaration wins", .{ declared_by, node.rel, want.kind, want.value, node.declared_by });
+                }
             }
             return i;
         }
         const rel = try std.Io.Dir.path.relativeAlloc(self.allocator, self.root, null, self.root, dir);
-        if (entry.clone != null and entry.archive != null) return self.fail("{s}: {s} sets both .clone and .archive", .{ declared_by, entry.name });
+        if (entry.clone != null and entry.archive != null) {
+            return self.fail("{s}: {s} sets both .clone and .archive", .{ declared_by, entry.name });
+        }
         const source: ?mod.Source = if (entry.clone) |url| .{ .clone = url } else if (entry.archive) |url| .{ .archive = url } else null;
         // A local run exports the checkout itself, so only a clone needs to know where from.
-        if (source == null and !self.local) return self.fail("{s}: {s} ({s}) has neither a .clone nor an .archive, so a distribution build cannot stage it", .{ declared_by, entry.name, rel });
-        if (source != null and source.? == .archive and ref != null) return self.fail("{s} pins {s}, but an .archive dependency is pinned by its URL alone", .{ declared_by, entry.name });
-        try self.nodes.append(self.allocator, .{ .dir = dir, .rel = rel, .source = source, .ref = ref, .declared_by = declared_by });
+        if (source == null and !self.local) {
+            return self.fail("{s}: {s} ({s}) has neither a .clone nor an .archive, so a distribution build cannot stage it", .{ declared_by, entry.name, rel });
+        }
+        if (source != null and source.? == .archive and ref != null) {
+            return self.fail("{s} pins {s}, but an .archive dependency is pinned by its URL alone", .{ declared_by, entry.name });
+        }
+        try self.nodes.append(self.allocator, .{
+            .dir = dir,
+            .rel = rel,
+            .source = source,
+            .ref = ref,
+            .declared_by = declared_by,
+        });
         return self.nodes.items.len - 1;
     }
 
@@ -265,10 +307,16 @@ pub const Stage = struct {
     /// - `entry`: The dependency.
     /// - Returns: The ref, or `null` for the remote's default branch; `error.DepsFailed` for a `.sha`, more than one pin, or an invalid value.
     fn refOf(self: *Self, package: []const u8, entry: mod.Entry) !?mod.Pin {
-        if (entry.sha != null) return self.fail("{s}: {s} sets a .sha, but only a worktree is frozen at one", .{ package, entry.name });
-        if (entry.branch != null and entry.tag != null) return self.fail("{s}: {s} sets both .branch and .tag", .{ package, entry.name });
+        if (entry.sha != null) {
+            return self.fail("{s}: {s} sets a .sha, but only a worktree is frozen at one", .{ package, entry.name });
+        }
+        if (entry.branch != null and entry.tag != null) {
+            return self.fail("{s}: {s} sets both .branch and .tag", .{ package, entry.name });
+        }
         const pin: mod.Pin = if (entry.branch) |value| .{ .kind = .branch, .value = value } else if (entry.tag) |value| .{ .kind = .tag, .value = value } else return null;
-        if (!mod.Pin.isValidValue(pin.value)) return self.fail("{s}: {s} has an invalid .{t}: \"{s}\"", .{ package, entry.name, pin.kind, pin.value });
+        if (!mod.Pin.isValidValue(pin.value)) {
+            return self.fail("{s}: {s} has an invalid .{t}: \"{s}\"", .{ package, entry.name, pin.kind, pin.value });
+        }
         return pin;
     }
 
@@ -286,7 +334,9 @@ pub const Stage = struct {
         try std.Io.Dir.cwd().deleteTree(self.io, export_dir);
         if (self.local) {
             // A sibling with a problem is not exported, so its own siblings wait until it is fixed.
-            if (!try self.exportLocal(index, export_dir)) return;
+            if (!try self.exportLocal(index, export_dir)) {
+                return;
+            }
         } else {
             try self.exportRemote(index, base, export_dir);
         }
@@ -324,9 +374,14 @@ pub const Stage = struct {
                 const rev = if (node.ref) |ref| switch (ref.kind) {
                     .tag => try self.allocator.print("refs/tags/{s}", .{ref.value}),
                     else => try self.allocator.print("refs/remotes/origin/{s}", .{ref.value}),
-                } else "refs/remotes/origin/HEAD";
+                } else blk: {
+                    // Asked of the remote: a fetch leaves `origin/HEAD` where the first clone put it, whatever the default branch is now.
+                    const branch = try zigbuildx.core.Git.remoteHead(self.allocator, self.io, checkout) orelse return self.fail("{s} has no default branch for {s}", .{ clone, node.rel });
+                    break :blk try self.allocator.print("refs/remotes/origin/{s}", .{branch});
+                };
                 const commit = try zigbuildx.core.Git.revParse(self.allocator, self.io, checkout, rev) orelse {
-                    return self.fail("{s} has no {s} for {s}", .{ clone, if (node.ref) |ref| try self.allocator.print("{t} {s}", .{ ref.kind, ref.value }) else "default branch", node.rel });
+                    const wanted = if (node.ref) |ref| try self.allocator.print("{t} {s}", .{ ref.kind, ref.value }) else "default branch";
+                    return self.fail("{s} has no {s} for {s}", .{ clone, wanted, node.rel });
                 };
                 try self.exportCommit(checkout, commit, export_dir);
                 self.nodes.items[index].commit = commit;
@@ -347,17 +402,19 @@ pub const Stage = struct {
     /// - Returns: `true` when exported, `false` when a problem was recorded; IO and git errors.
     fn exportLocal(self: *Self, index: usize, export_dir: []const u8) !bool {
         const node = self.nodes.items[index];
-        if (!try zigbuildx.core.File.exists(self.io, node.dir)) return self.refuse("{s} is missing; run zig build first, which clones it", .{node.rel});
+        if (!try zigbuildx.core.File.exists(self.io, node.dir)) {
+            return self.refuse("{s} is missing; run zig build first, which clones it", .{node.rel});
+        }
         if (node.source != null and node.source.? == .archive) {
-            // Unpacked by an earlier build: no git, nothing to check.
-            try zigbuildx.core.File.copyTree(self.allocator, self.io, node.dir, export_dir, &.{".git"});
+            // Unpacked by an earlier build: no git, nothing to check. Its stamp is its URL as the manifest has it, credentials included.
+            try zigbuildx.core.File.copyTree(self.allocator, self.io, node.dir, export_dir, &.{ ".git", mod.ZipArchive.stamp_name });
             return true;
         }
         const commit = try self.exportCheckout(node.dir, node.rel, node.declared_by, node.ref, export_dir) orelse return false;
         self.nodes.items[index].commit = commit;
-        // A remote's URL may carry a token (`https://<token>@host/…`), which the tarball would ship.
-        const origin = if (try zigbuildx.core.Git.remoteUrl(self.allocator, self.io, node.dir)) |url| try Self.withoutCredentials(self.allocator, url) else null;
-        self.nodes.items[index].repository = origin orelse if (node.source) |source| source.clone else node.dir;
+        const origin = try zigbuildx.core.Git.remoteUrl(self.allocator, self.io, node.dir);
+        const fallback = if (node.source) |source| source.clone else node.dir;
+        self.nodes.items[index].repository = origin orelse fallback;
         return true;
     }
 
@@ -371,12 +428,16 @@ pub const Stage = struct {
         for (manifest.entries) |entry| {
             const path = entry.path orelse continue;
             const dir = try std.Io.Dir.path.resolveAlloc(self.allocator, &.{ self.root, path });
-            if (!Self.isInside(self.root, dir) or std.mem.eql(u8, dir, self.root)) continue;
+            if (!Self.isInside(self.root, dir) or std.mem.eql(u8, dir, self.root)) {
+                continue;
+            }
             // From the resolved path: `x/../../<root>/deps/y` stays in the root, but joined as written it leaves `target`.
             const rel = try std.Io.Dir.path.relativeAlloc(self.allocator, self.root, null, self.root, dir);
             const dest = try std.Io.Dir.path.join(self.allocator, &.{ self.target, rel });
             if (!try zigbuildx.core.File.exists(self.io, dir)) {
-                if (!try zigbuildx.core.File.exists(self.io, dest)) _ = try self.refuse("{s} is missing; run zig build first, which fetches it", .{path});
+                if (!try zigbuildx.core.File.exists(self.io, dest)) {
+                    _ = try self.refuse("{s} is missing; run zig build first, which fetches it", .{path});
+                }
                 continue;
             }
             const dot_git = try std.Io.Dir.path.join(self.allocator, &.{ dir, ".git" });
@@ -386,7 +447,7 @@ pub const Stage = struct {
                 _ = try self.exportCheckout(dir, path, manifest.name, ref, dest);
             } else if (!try zigbuildx.core.File.exists(self.io, dest)) {
                 // Untracked by the root (an unpacked archive, a git-ignored folder): copied whole.
-                try zigbuildx.core.File.copyTree(self.allocator, self.io, dir, dest, &.{".git"});
+                try zigbuildx.core.File.copyTree(self.allocator, self.io, dir, dest, &.{ ".git", mod.ZipArchive.stamp_name });
             }
         }
     }
@@ -408,9 +469,17 @@ pub const Stage = struct {
             return null;
         }
         const count = self.problems.items.len;
-        if (try zigbuildx.core.Git.hasTrackedChanges(self.allocator, self.io, dir)) _ = try self.refuse("{s} has uncommitted changes to tracked files", .{rel});
-        if (ref) |pin| if (try self.offRef(dir, rel, declared_by, pin)) |problem| try self.problems.append(self.allocator, problem);
-        if (self.problems.items.len > count) return null;
+        if (try zigbuildx.core.Git.hasTrackedChanges(self.allocator, self.io, dir)) {
+            _ = try self.refuse("{s} has uncommitted changes to tracked files", .{rel});
+        }
+        if (ref) |pin| {
+            if (try self.offRef(dir, rel, declared_by, pin)) |problem| {
+                try self.problems.append(self.allocator, problem);
+            }
+        }
+        if (self.problems.items.len > count) {
+            return null;
+        }
         const commit = try zigbuildx.core.Git.revParse(self.allocator, self.io, dir, "HEAD") orelse {
             _ = try self.refuse("{s} has no commits", .{rel});
             return null;
@@ -432,7 +501,9 @@ pub const Stage = struct {
             _ = try self.refuse("{s} is not a git checkout, so it has no commit to vendor", .{name});
             return;
         }
-        if (try zigbuildx.core.Git.hasTrackedChanges(self.allocator, self.io, self.root)) _ = try self.refuse("{s} has uncommitted changes to tracked files", .{name});
+        if (try zigbuildx.core.Git.hasTrackedChanges(self.allocator, self.io, self.root)) {
+            _ = try self.refuse("{s} has uncommitted changes to tracked files", .{name});
+        }
         const commit = try zigbuildx.core.Git.revParse(self.allocator, self.io, self.root, "HEAD") orelse return;
         try self.warnUnpushed(self.root, name, commit);
     }
@@ -445,7 +516,9 @@ pub const Stage = struct {
     /// - `commit`: Its HEAD.
     /// - Returns: Git errors.
     fn warnUnpushed(self: *const Self, dir: []const u8, rel: []const u8, commit: []const u8) !void {
-        if (try zigbuildx.core.Git.isOnRemote(self.allocator, self.io, dir)) return;
+        if (try zigbuildx.core.Git.isOnRemote(self.allocator, self.io, dir)) {
+            return;
+        }
         log.warn("{s} is at {s}, which no remote branch holds (as last fetched); the tarball builds, but nobody else can fetch that commit", .{ rel, mod.Sync.short(commit) });
     }
 
@@ -462,7 +535,9 @@ pub const Stage = struct {
             .branch => {
                 // On the branch itself: detached at its tip is refused too, as develop mode never leaves it so.
                 const branch = try zigbuildx.core.Git.currentBranch(self.allocator, self.io, dir);
-                if (branch != null and std.mem.eql(u8, branch.?, ref.value)) return null;
+                if (branch != null and std.mem.eql(u8, branch.?, ref.value)) {
+                    return null;
+                }
                 const where = if (branch) |name| try self.allocator.print("on {s}", .{name}) else "detached";
                 return try self.allocator.print("{s} is {s}, but {s} declares .branch = \"{s}\"", .{ rel, where, declared_by, ref.value });
             },
@@ -471,7 +546,9 @@ pub const Stage = struct {
                     return try self.allocator.print("{s} has no tag {s}, which {s} declares", .{ rel, ref.value, declared_by });
                 };
                 const head = try zigbuildx.core.Git.revParse(self.allocator, self.io, dir, "HEAD");
-                if (head != null and std.mem.eql(u8, tag, head.?)) return null;
+                if (head != null and std.mem.eql(u8, tag, head.?)) {
+                    return null;
+                }
                 return try self.allocator.print("{s} is not at tag {s}, which {s} declares", .{ rel, ref.value, declared_by });
             },
             // `refOf` refuses a `.sha` on a sibling before anything is exported.
@@ -492,12 +569,19 @@ pub const Stage = struct {
         }
         self.nodes.items[index].state = .visiting;
         const edges = self.nodes.items[index].edges;
-        for (edges) |edge| try self.stage(edge.node);
+        for (edges) |edge| {
+            try self.stage(edge.node);
+        }
         const node = self.nodes.items[index];
-        if (edges.len > 0) {
-            const manifest_path = try std.Io.Dir.path.join(self.allocator, &.{ node.export_dir, "build.zig.zon" });
-            const source = (try zigbuildx.core.File.readOptionalZ(self.allocator, self.io, manifest_path, std.Io.Limit.limited(mod.Manifest.max_bytes))).?;
-            try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = manifest_path, .data = try self.rewrite(source, edges) });
+        const manifest_path = try std.Io.Dir.path.join(self.allocator, &.{ node.export_dir, "build.zig.zon" });
+        // A package without a manifest (an archive, often) names nothing to rewrite.
+        if (try zigbuildx.core.File.readOptionalZ(self.allocator, self.io, manifest_path, std.Io.Limit.limited(mod.Manifest.max_bytes))) |source| {
+            const rewritten = try self.rewrite(source, edges);
+            // Before it is hashed. A `.url` keeps its credentials: Zig has yet to fetch it.
+            const text = if (self.local) try Self.scrubbed(self.allocator, rewritten, false) else rewritten;
+            if (text.ptr != source.ptr) {
+                try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = manifest_path, .data = text });
+            }
         }
         const hash = try self.hashOf(node.export_dir, node.rel);
         // Zig resolves a hash from the consumer's `zig-pkg/` before any cache or URL, so a staged
@@ -509,8 +593,9 @@ pub const Stage = struct {
             try zigbuildx.core.File.createParentDir(self.io, package);
             try std.Io.Dir.cwd().rename(node.export_dir, std.Io.Dir.cwd(), package, self.io);
         }
-        const url = if (node.source != null and node.source.? == .archive) node.source.?.archive else try Self.labelOf(self.allocator, node.repository, node.commit);
-        self.nodes.items[index].url = url;
+        const label = if (node.source != null and node.source.? == .archive) node.source.?.archive else try Self.labelOf(self.allocator, node.repository, node.commit);
+        // A URL may carry a token (`https://<token>@host/…`), which a local run's tarball would ship.
+        self.nodes.items[index].url = if (self.local) try Self.withoutCredentials(self.allocator, label) else label;
         self.nodes.items[index].hash = hash;
         self.nodes.items[index].state = .staged;
         if (node.commit.len > 0) {
@@ -533,7 +618,9 @@ pub const Stage = struct {
             .exited => |code| code == 0,
             else => false,
         };
-        if (!ok) return self.fail("zig fetch of {s} failed: {s}", .{ rel, std.mem.trim(u8, result.stderr, " \t\r\n") });
+        if (!ok) {
+            return self.fail("zig fetch of {s} failed: {s}", .{ rel, std.mem.trim(u8, result.stderr, " \t\r\n") });
+        }
         return std.mem.trim(u8, result.stdout, " \t\r\n");
     }
 
@@ -547,11 +634,34 @@ pub const Stage = struct {
         var text: [:0]const u8 = source;
         for (edges) |edge| {
             const node = self.nodes.items[edge.node];
-            const value = try self.allocator.print(".{{ .url = \"{f}\", .hash = \"{f}\"{s} }}", .{ std.zig.fmtString(node.url), std.zig.fmtString(node.hash), if (edge.lazy) ", .lazy = true" else "" });
+            const lazy = if (edge.lazy) ", .lazy = true" else "";
+            const value = try self.allocator.print(".{{ .url = \"{f}\", .hash = \"{f}\"{s} }}", .{ std.zig.fmtString(node.url), std.zig.fmtString(node.hash), lazy });
             const edited = mod.ZonEdit.replaceDependency(self.allocator, text, edge.name, value) catch |err| {
                 return self.fail("cannot rewrite {s} in a build.zig.zon [{any}]", .{ edge.name, err });
             };
             text = edited orelse return self.fail("cannot find dependency {s} to rewrite", .{edge.name});
+        }
+        return text;
+    }
+
+    /// Removes the credentials from the URLs a manifest names, so a tarball does not ship them.
+    ///
+    /// - `allocator`: An arena for the text and the parse.
+    /// - `source`: The manifest.
+    /// - `urls`: Whether a `.url`'s are removed too, which only a package already fetched can spare.
+    /// - Returns: The text, `source` itself when no URL holds any; `error.InvalidManifest` or allocation errors.
+    pub fn scrubbed(allocator: std.mem.Allocator, source: [:0]const u8, urls: bool) ![:0]const u8 {
+        const manifest = try mod.Manifest.parse(allocator, source);
+        var text = source;
+        for (manifest.entries) |entry| {
+            const fetched = if (urls) entry.url else null;
+            for ([_]?[]const u8{ entry.clone, entry.archive, fetched }) |named| {
+                const url = named orelse continue;
+                const clean = try Self.withoutCredentials(allocator, url);
+                if (clean.ptr != url.ptr) {
+                    text = try allocator.dupeSentinel(u8, try std.mem.replaceOwned(u8, allocator, text, url, clean), 0);
+                }
+            }
         }
         return text;
     }
@@ -568,7 +678,9 @@ pub const Stage = struct {
         const authority = rest[0 .. std.mem.findAny(u8, rest, "/?#") orelse rest.len];
         const at = std.mem.findScalarLast(u8, authority, '@') orelse return url;
         const is_ssh = std.mem.find(u8, url[0..scheme_end], "ssh") != null;
-        if (is_ssh and std.mem.findScalar(u8, authority[0..at], ':') == null) return url;
+        if (is_ssh and std.mem.findScalar(u8, authority[0..at], ':') == null) {
+            return url;
+        }
         return std.mem.concat(allocator, u8, &.{ url[0..host_start], rest[at + 1 ..] });
     }
 
@@ -578,7 +690,9 @@ pub const Stage = struct {
     /// - `path`: An absolute, resolved path.
     /// - Returns: `true` when `path` does not leave `dir`.
     fn isInside(dir: []const u8, path: []const u8) bool {
-        if (!std.mem.startsWith(u8, path, dir)) return false;
+        if (!std.mem.startsWith(u8, path, dir)) {
+            return false;
+        }
         return path.len == dir.len or std.Io.Dir.path.isSep(path[dir.len]);
     }
 
@@ -618,7 +732,9 @@ pub const Stage = struct {
     fn failAll(self: *Self) error{ DepsFailed, OutOfMemory } {
         var text = std.Io.Writer.Allocating.init(self.allocator);
         text.writer.print("{s} refuses:", .{self.purpose()}) catch return error.OutOfMemory;
-        for (self.problems.items) |problem| text.writer.print("\n  - {s}", .{problem}) catch return error.OutOfMemory;
+        for (self.problems.items) |problem| {
+            text.writer.print("\n  - {s}", .{problem}) catch return error.OutOfMemory;
+        }
         self.problem = text.written();
         return error.DepsFailed;
     }
@@ -660,7 +776,9 @@ test "withoutCredentials drops a token or password, and keeps an ssh user" {
     };
     for (cases) |case| {
         const result = try Stage.withoutCredentials(allocator, case[0]);
-        defer if (result.ptr != case[0].ptr) allocator.free(result);
+        defer if (result.ptr != case[0].ptr) {
+            allocator.free(result);
+        };
         try std.testing.expectEqualStrings(case[1], result);
     }
 }
@@ -813,6 +931,25 @@ test "stage keeps one repository at two refs apart, and a lazy sibling lazy" {
     const rewritten = try tree.read("consumer/build.zig.zon");
     try std.testing.expect(std.mem.find(u8, rewritten, try tree.allocator().print(".hash = \"{s}\", .lazy = true }}", .{new.hash})) != null);
     try std.testing.expect(std.mem.find(u8, rewritten, try tree.allocator().print(".hash = \"{s}\" }}", .{old.hash})) != null);
+}
+
+test "stage follows a remote whose default branch changed since it was cloned" {
+    var tree = try zigbuildx.testing.TestTree.init();
+    defer tree.deinit();
+    try tree.upstream("a", "");
+    const consumer = try tree.sibling("a");
+    try tree.consumer(consumer);
+    var first = try TestStage.init(&tree);
+    try first.run();
+    try std.testing.expectEqualStrings(try tree.rev("origin/a", "main"), first.nodes.items[0].commit);
+    // `main` stays, so building it still would go unnoticed.
+    try tree.run(&.{ "git", "-C", try tree.path("origin/a"), "checkout", "--quiet", "-b", "trunk" });
+    try tree.commit(try tree.path("origin/a"), "two");
+    // The first run rewrote the manifest; the kept clone is what the second one fetches.
+    try tree.consumer(consumer);
+    var second = try TestStage.init(&tree);
+    try second.run();
+    try std.testing.expectEqualStrings(try tree.rev("origin/a", "trunk"), second.nodes.items[0].commit);
 }
 
 test "a local stage exports each checkout's HEAD, not its remote's branch, into a target apart from the root" {

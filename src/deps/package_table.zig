@@ -13,7 +13,9 @@ pub const PackageTable = struct {
     /// - Returns: The key; null when the list has no such name.
     pub fn findDependency(comptime deps: []const struct { []const u8, []const u8 }, comptime name: []const u8) ?[]const u8 {
         for (deps) |dep| {
-            if (std.mem.eql(u8, dep[0], name)) return dep[1];
+            if (std.mem.eql(u8, dep[0], name)) {
+                return dep[1];
+            }
         }
         return null;
     }
@@ -34,9 +36,13 @@ pub const PackageTable = struct {
     pub fn isFetched(build_root: []const u8, key: []const u8) bool {
         // Not an equality test: a `.path` package's root is `<dir of the build>/<key>`, which is the
         // key itself only when `zig build` runs in the root package's own directory.
-        if (!std.mem.endsWith(u8, build_root, key) or build_root.len == key.len) return false;
+        if (!std.mem.endsWith(u8, build_root, key) or build_root.len == key.len) {
+            return false;
+        }
         const parent = build_root[0 .. build_root.len - key.len];
-        if (!std.Io.Dir.path.isSep(parent[parent.len - 1])) return false;
+        if (!std.Io.Dir.path.isSep(parent[parent.len - 1])) {
+            return false;
+        }
         const store = std.Io.Dir.path.basename(parent[0 .. parent.len - 1]);
         return std.mem.eql(u8, store, "zig-pkg") or std.mem.eql(u8, store, "p");
     }

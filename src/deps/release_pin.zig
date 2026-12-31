@@ -25,7 +25,9 @@ pub const ReleasePin = struct {
     /// - Returns: `https://host/x`, or null when `url` is not a `git+` URL.
     pub fn repository(url: []const u8) ?[]const u8 {
         const prefix = "git+";
-        if (!std.mem.startsWith(u8, url, prefix)) return null;
+        if (!std.mem.startsWith(u8, url, prefix)) {
+            return null;
+        }
         const rest = url[prefix.len..];
         return rest[0 .. std.mem.findAny(u8, rest, "?#") orelse rest.len];
     }
@@ -49,7 +51,9 @@ pub const ReleasePin = struct {
     /// - `url`: A `.url`.
     /// - Returns: The commit, or "" when `url` names none (`#<ref>` alone, as `zig fetch --save-exact` keeps it).
     pub fn commit(url: []const u8) []const u8 {
-        if (std.mem.find(u8, url, "?ref=") == null) return "";
+        if (std.mem.find(u8, url, "?ref=") == null) {
+            return "";
+        }
         const hash = std.mem.findScalar(u8, url, '#') orelse return "";
         return url[hash + 1 ..];
     }
@@ -69,13 +73,17 @@ pub const ReleasePin = struct {
     /// - `tag`: The tag.
     /// - Returns: `true` when a line names it.
     pub fn hasTag(listing: []const u8, tag: []const u8) bool {
-        if (tag.len == 0) return false;
+        if (tag.len == 0) {
+            return false;
+        }
         var lines = std.mem.tokenizeScalar(u8, listing, '\n');
         while (lines.next()) |raw| {
             const line = std.mem.trimEnd(u8, raw, "\r");
             const start = std.mem.find(u8, line, "\trefs/tags/") orelse continue;
             const name = line[start + "\trefs/tags/".len ..];
-            if (std.mem.eql(u8, name, tag) or (std.mem.endsWith(u8, name, "^{}") and std.mem.eql(u8, name[0 .. name.len - "^{}".len], tag))) return true;
+            if (std.mem.eql(u8, name, tag) or (std.mem.endsWith(u8, name, "^{}") and std.mem.eql(u8, name[0 .. name.len - "^{}".len], tag))) {
+                return true;
+            }
         }
         return false;
     }
@@ -85,7 +93,9 @@ pub const ReleasePin = struct {
     /// - `tag`: A tag, such as `v5.2.0` or `v5.2.0-rc1`.
     /// - Returns: The version, or null when `tag` names none.
     pub fn tagVersion(tag: []const u8) ?std.SemanticVersion {
-        if (!std.mem.startsWith(u8, tag, "v")) return null;
+        if (!std.mem.startsWith(u8, tag, "v")) {
+            return null;
+        }
         return std.SemanticVersion.parse(tag[1..]) catch null;
     }
 
@@ -94,9 +104,13 @@ pub const ReleasePin = struct {
     /// - `tag`: A tag or ref, such as `v3.6.0`, `v5.0.0-rc1` or `main`.
     /// - Returns: The version, or null when `tag` is not a release tag.
     pub fn releaseVersion(tag: []const u8) ?std.SemanticVersion {
-        if (!std.mem.startsWith(u8, tag, "v")) return null;
+        if (!std.mem.startsWith(u8, tag, "v")) {
+            return null;
+        }
         const version = std.SemanticVersion.parse(tag[1..]) catch return null;
-        if (version.pre != null or version.build != null) return null;
+        if (version.pre != null or version.build != null) {
+            return null;
+        }
         return version;
     }
 
@@ -119,10 +133,14 @@ pub const ReleasePin = struct {
             if (newest) |best| {
                 // The peeled line follows its tag's own: it replaces the tag object with the commit.
                 if (std.mem.eql(u8, best.tag, tag)) {
-                    if (peeled) newest.?.commit = sha;
+                    if (peeled) {
+                        newest.?.commit = sha;
+                    }
                     continue;
                 }
-                if (version.order(best.version) != .gt) continue;
+                if (version.order(best.version) != .gt) {
+                    continue;
+                }
             }
             newest = .{ .tag = tag, .commit = sha, .version = version };
         }
@@ -134,8 +152,14 @@ pub const ReleasePin = struct {
     /// - `pinned`: A ref from a `.url`.
     /// - Returns: `true` for 40 or 64 hex digits.
     fn isCommit(pinned: []const u8) bool {
-        if (pinned.len != Self.sha1_hex_len and pinned.len != Self.sha256_hex_len) return false;
-        for (pinned) |c| if (!std.ascii.isHex(c)) return false;
+        if (pinned.len != Self.sha1_hex_len and pinned.len != Self.sha256_hex_len) {
+            return false;
+        }
+        for (pinned) |c| {
+            if (!std.ascii.isHex(c)) {
+                return false;
+            }
+        }
         return true;
     }
 };

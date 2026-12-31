@@ -63,7 +63,9 @@ pub const Pkgbuild = struct {
 // Unit Tests
 
 test "build packages the payload, its uninstaller and the scripts, unsigned" {
-    if (builtin.os.tag != .macos) return error.SkipZigTest;
+    if (builtin.os.tag != .macos) {
+        return error.SkipZigTest;
+    }
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -78,11 +80,17 @@ test "build packages the payload, its uninstaller and the scripts, unsigned" {
     try Pkgbuild.build(allocator, io, &layout, "1.2.3", root, out);
 
     const files = try zigbuildx.core.Process.output(allocator, io, &.{ Pkgbuild.pkgutil, "--payload-files", out });
-    for ([_][]const u8{ "./bin/tool", "./uninstall.sh" }) |file| try std.testing.expect(std.mem.find(u8, files, file) != null);
+    for ([_][]const u8{ "./bin/tool", "./uninstall.sh" }) |file| {
+        try std.testing.expect(std.mem.find(u8, files, file) != null);
+    }
     const expanded = try std.Io.Dir.path.join(allocator, &.{ root, "expanded" });
     try zigbuildx.core.Process.run(allocator, io, &.{ Pkgbuild.pkgutil, "--expand", out, expanded });
     const info = try tmp.dir.readFileAlloc(io, "expanded/PackageInfo", allocator, .unlimited);
-    for ([_][]const u8{ "identifier=\"com.example.tool\"", "version=\"1.2.3\"", "install-location=\"/usr/local/example/tool\"", "auth=\"root\"" }) |text| try std.testing.expect(std.mem.find(u8, info, text) != null);
-    for ([_][]const u8{ "expanded/Scripts/preinstall", "expanded/Scripts/postinstall" }) |script| try tmp.dir.access(io, script, .{ .execute = true });
+    for ([_][]const u8{ "identifier=\"com.example.tool\"", "version=\"1.2.3\"", "install-location=\"/usr/local/example/tool\"", "auth=\"root\"" }) |text| {
+        try std.testing.expect(std.mem.find(u8, info, text) != null);
+    }
+    for ([_][]const u8{ "expanded/Scripts/preinstall", "expanded/Scripts/postinstall" }) |script| {
+        try tmp.dir.access(io, script, .{ .execute = true });
+    }
     try std.testing.expect(!try Pkgbuild.isSigned(allocator, io, out));
 }

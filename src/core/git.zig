@@ -103,7 +103,9 @@ pub const Git = struct {
         const out = try Self.run(allocator, io, repo, &.{ "ls-remote", "--symref", "origin", "HEAD" });
         defer allocator.free(out);
         const prefix = "ref: refs/heads/";
-        if (!std.mem.startsWith(u8, out, prefix)) return null;
+        if (!std.mem.startsWith(u8, out, prefix)) {
+            return null;
+        }
         const rest = out[prefix.len..];
         const end = std.mem.findScalar(u8, rest, '\t') orelse return null;
         return try allocator.dupe(u8, rest[0..end]);
@@ -462,7 +464,9 @@ pub const Git = struct {
             return try allocator.dupe(u8, std.mem.trim(u8, result.stdout, " \t\r\n"));
         }
         allocator.free(result.stdout);
-        if (missing_ok and code == 1) return null;
+        if (missing_ok and code == 1) {
+            return null;
+        }
         log.err("git -C {s} {s} failed [{any}]: {s}", .{ repo, args[0], result.term, std.mem.trim(u8, result.stderr, " \t\r\n") });
         return error.GitFailed;
     }
@@ -493,7 +497,12 @@ const TestRepo = struct {
         errdefer tmp.cleanup();
         const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
         errdefer allocator.free(root);
-        var self = Self{ .allocator = allocator, .io = io, .tmp = tmp, .root = root };
+        var self = Self{
+            .allocator = allocator,
+            .io = io,
+            .tmp = tmp,
+            .root = root,
+        };
         const origin = try self.path("origin");
         defer allocator.free(origin);
         try self.git(&.{ "git", "init", "--quiet", "--initial-branch=main", origin });

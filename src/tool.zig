@@ -35,7 +35,10 @@ pub const Tool = struct {
     /// The usage line, listing `commands` so it cannot drift from them.
     const usage = usage: {
         var text: []const u8 = "usage: zigbuildx <command> [args]; commands:";
-        for (Self.commands, 0..) |entry, i| text = text ++ (if (i == 0) " " else ", ") ++ entry.name;
+        for (Self.commands, 0..) |entry, i| {
+            const separator = if (i == 0) " " else ", ";
+            text = text ++ separator ++ entry.name;
+        }
         break :usage text;
     };
 
@@ -47,7 +50,9 @@ pub const Tool = struct {
     pub fn dispatch(process_init: std.process.Init, args: []const [:0]const u8) !void {
         if (args.len > 0) {
             for (Self.commands) |entry| {
-                if (std.mem.eql(u8, entry.name, args[0])) return entry.run(process_init, args);
+                if (std.mem.eql(u8, entry.name, args[0])) {
+                    return entry.run(process_init, args);
+                }
             }
         }
         log.err("{s}", .{Self.usage});
@@ -78,6 +83,8 @@ pub fn main(init: std.process.Init) !void {
 test "every command is unique and listed in the usage line" {
     try std.testing.expectEqualStrings("usage: zigbuildx <command> [args]; commands: deps, docs-patch, docs-serve, install-user, ipa, package, pin, restore, vendor", Tool.usage);
     for (Tool.commands, 0..) |entry, i| {
-        for (Tool.commands[i + 1 ..]) |other| try std.testing.expect(!std.mem.eql(u8, entry.name, other.name));
+        for (Tool.commands[i + 1 ..]) |other| {
+            try std.testing.expect(!std.mem.eql(u8, entry.name, other.name));
+        }
     }
 }

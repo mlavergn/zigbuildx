@@ -47,7 +47,8 @@ pub const Platform = struct {
         // SAFETY: loadInfo sets it whenever it returns no problem, the only case that reads it.
         var info: zigbuildx.packaging.PackageInfo = undefined;
         const problem = zigbuildx.packaging.Package.loadInfo(b, &info) catch @panic("OOM");
-        const text = (if (problem) |message| Self.failedSource(b.allocator, message) else Self.source(b.allocator, &info)) catch @panic("OOM");
+        const written = if (problem) |message| Self.failedSource(b.allocator, message) else Self.source(b.allocator, &info);
+        const text = written catch @panic("OOM");
         const files = b.addWriteFiles();
         // Beside the root file, which imports it by this name.
         _ = files.add(zigbuildx.install.Install.path_file_name, zigbuildx.install.Install.path_source);
@@ -86,11 +87,20 @@ pub const Platform = struct {
             .{ "product_bundle_identifier", "The app's bundle identifier, reverse DNS; empty for none.", info.product_bundle_identifier },
             .{ "product_slug", "The product's short, path-safe name: its directory under `~/.config` and `~/.cache`.", info.product_slug },
         };
-        for (fields) |field| try out.print("/// {s}\npub const {s} = \"{f}\";\n", .{ field[1], field[0], std.zig.fmtString(field[2]) });
+        for (fields) |field| {
+            try out.print("/// {s}\npub const {s} = \"{f}\";\n", .{ field[1], field[0], std.zig.fmtString(field[2]) });
+        }
 
         const layout = zigbuildx.install.InstallLayout.default.binary;
         const bin_doc = "Where commands on `PATH` go.";
-        const bin: PlatformPath = if (info.paths.bin.len != 0) try Self.homePath(scratch, info, "bin_path", "binPath", bin_doc, info.paths.bin) else .{ .constant = "bin_path", .function = "binPath", .doc = bin_doc, .macos = layout.macos, .windows = layout.windows, .other = layout.linux };
+        const bin: PlatformPath = if (info.paths.bin.len != 0) try Self.homePath(scratch, info, "bin_path", "binPath", bin_doc, info.paths.bin) else .{
+            .constant = "bin_path",
+            .function = "binPath",
+            .doc = bin_doc,
+            .macos = layout.macos,
+            .windows = layout.windows,
+            .other = layout.linux,
+        };
         const config = if (info.paths.config.len != 0) info.paths.config else zigbuildx.packaging.PackagePaths.default_config;
         const cache = if (info.paths.cache.len != 0) info.paths.cache else zigbuildx.packaging.PackagePaths.default_cache;
         const paths = [_]PlatformPath{
@@ -186,7 +196,14 @@ pub const Platform = struct {
     fn homePath(allocator: std.mem.Allocator, info: *const zigbuildx.packaging.PackageInfo, constant: []const u8, function: []const u8, doc: []const u8, template: []const u8) !PlatformPath {
         const unix = try zigbuildx.packaging.PackagePaths.fill(allocator, template, info.product_slug, info.name, false);
         const windows = try zigbuildx.packaging.PackagePaths.fill(allocator, template, info.product_slug, info.name, true);
-        return .{ .constant = constant, .function = function, .doc = doc, .macos = unix, .windows = windows, .other = unix };
+        return PlatformPath{
+            .constant = constant,
+            .function = function,
+            .doc = doc,
+            .macos = unix,
+            .windows = windows,
+            .other = unix,
+        };
     }
 };
 
@@ -215,7 +232,12 @@ test "source spells package.zon's fields and each directory on each OS" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const given = zigbuildx.packaging.PackageInfo{ .name = "hello", .product_name = "Hello", .product_bundle_identifier = "com.example.hello", .product_slug = "shared" };
+    const given = zigbuildx.packaging.PackageInfo{
+        .name = "hello",
+        .product_name = "Hello",
+        .product_bundle_identifier = "com.example.hello",
+        .product_slug = "shared",
+    };
     const info = try given.withDefaults(allocator, "hello", "1.2.0");
     try std.testing.expectEqual(null, try info.problem(allocator));
     const text = try Platform.source(allocator, &info);

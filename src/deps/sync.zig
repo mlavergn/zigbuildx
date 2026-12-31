@@ -108,7 +108,7 @@ pub const Sync = struct {
     /// - `root`: The consumer's absolute root.
     /// - Returns: The run.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, root: []const u8) Self {
-        return .{ .allocator = allocator, .io = io, .root = root };
+        return Self{ .allocator = allocator, .io = io, .root = root };
     }
 
     /// Reads every manifest, then clones, creates, moves and removes until disk matches them.
@@ -123,7 +123,9 @@ pub const Sync = struct {
         try self.collect(manifest, self.root, self.root);
         try self.followSiblings();
         const deps = try std.Io.Dir.path.join(self.allocator, &.{ self.root, "deps" });
-        if (self.worktrees.items.len == 0 and !try zigbuildx.core.File.exists(self.io, deps)) return;
+        if (self.worktrees.items.len == 0 and !try zigbuildx.core.File.exists(self.io, deps)) {
+            return;
+        }
         // Transitive manifests are read as their worktrees appear, so the list grows while it is walked.
         var i: usize = 0;
         while (i < self.worktrees.items.len) : (i += 1) {
@@ -156,7 +158,7 @@ pub const Sync = struct {
     ///
     /// - `self`: The run, after `run` or `cloneSiblings` has queued the siblings.
     /// - Returns: Whether any sibling moved; IO errors.
-    pub fn updateSiblings(self: *Self) !bool {
+    pub fn updateSiblings(self: *const Self) !bool {
         // Siblings are the developer's own checkouts: a skip only logs, never fails the build.
         // Everything that can rule a sibling out is local, so a skipped one never reaches the network.
         var dirs: std.ArrayList([]const u8) = .empty;
@@ -167,7 +169,8 @@ pub const Sync = struct {
             try dirs.append(self.allocator, sibling.dir);
             try tips.append(self.allocator, tip);
             // The remote the tip is read from: a `.branch` is `origin`'s, `@{u}` its branch's own upstream's.
-            try remotes.append(self.allocator, if (std.mem.eql(u8, tip, Self.upstream_rev)) null else "origin");
+            const remote: ?[]const u8 = if (std.mem.eql(u8, tip, Self.upstream_rev)) null else "origin";
+            try remotes.append(self.allocator, remote);
         }
         const fetched = try self.fetchAll(dirs.items, remotes.items);
         var moved = false;
@@ -179,7 +182,9 @@ pub const Sync = struct {
             }
             const tip = (zigbuildx.core.Git.revParse(self.allocator, self.io, dir, tip_ref) catch null) orelse continue;
             const head = (zigbuildx.core.Git.revParse(self.allocator, self.io, dir, "HEAD") catch null) orelse continue;
-            if (std.mem.eql(u8, tip, head)) continue;
+            if (std.mem.eql(u8, tip, head)) {
+                continue;
+            }
             zigbuildx.core.Git.fastForward(self.allocator, self.io, dir, tip) catch continue;
             log.info("updated {s} from {s} to {s}", .{ rel, Self.short(head), Self.short(tip) });
             moved = true;
@@ -198,16 +203,22 @@ pub const Sync = struct {
         for (self.siblings.items) |sibling| {
             const target = try self.siblingTarget(sibling) orelse continue;
             try targets.append(self.allocator, target);
-            if (target.fetch) try dirs.append(self.allocator, sibling.dir);
+            if (target.fetch) {
+                try dirs.append(self.allocator, sibling.dir);
+            }
         }
         const fetched = try self.fetchAll(dirs.items, try self.originFor(dirs.items.len));
         // A distribution build builds what the manifests declare or nothing: unlike an update, a failed fetch fails the build.
         for (dirs.items, fetched) |dir, ok| {
-            if (!ok) return self.fail("cannot fetch {s}; a distribution build needs its remote", .{try self.relativeToRoot(dir)});
+            if (!ok) {
+                return self.fail("cannot fetch {s}; a distribution build needs its remote", .{try self.relativeToRoot(dir)});
+            }
         }
         var moved = false;
         for (targets.items) |target| {
-            if (try self.moveSibling(target)) moved = true;
+            if (try self.moveSibling(target)) {
+                moved = true;
+            }
         }
         return moved;
     }
@@ -224,7 +235,9 @@ pub const Sync = struct {
         var checkouts: std.ArrayList([]const u8) = .empty;
         for (self.worktrees.items) |*worktree| {
             const stamp = worktree.stamp orelse continue;
-            if (!stamp.pin.follows()) continue;
+            if (!stamp.pin.follows()) {
+                continue;
+            }
             if (self.describeLocalWork(worktree.dir, try self.workBase(worktree.dir, stamp))) |work| {
                 log.warn("skipped {s}: it has {s}", .{ worktree.rel, work });
                 updated.failed += 1;
@@ -232,13 +245,17 @@ pub const Sync = struct {
             }
             try candidates.append(self.allocator, worktree);
             // Each checkout is fetched once, however many worktrees share it.
-            if (!Self.containsPath(checkouts.items, stamp.checkout)) try checkouts.append(self.allocator, stamp.checkout);
+            if (!Self.containsPath(checkouts.items, stamp.checkout)) {
+                try checkouts.append(self.allocator, stamp.checkout);
+            }
         }
         const fetched = try self.fetchAll(checkouts.items, try self.originFor(checkouts.items.len));
         for (candidates.items) |worktree| {
             const stamp = worktree.stamp.?;
             const ok = for (checkouts.items, fetched) |checkout, done| {
-                if (std.mem.eql(u8, checkout, stamp.checkout)) break done;
+                if (std.mem.eql(u8, checkout, stamp.checkout)) {
+                    break done;
+                }
             } else false;
             if (!ok) {
                 log.warn("skipped {s}: git fetch failed in {s}", .{ worktree.rel, stamp.checkout });
@@ -250,7 +267,9 @@ pub const Sync = struct {
                 updated.failed += 1;
                 continue;
             };
-            if (std.mem.eql(u8, tip, stamp.sha)) continue;
+            if (std.mem.eql(u8, tip, stamp.sha)) {
+                continue;
+            }
             zigbuildx.core.Git.fastForward(self.allocator, self.io, worktree.dir, tip) catch {
                 updated.failed += 1;
                 continue;
@@ -272,15 +291,25 @@ pub const Sync = struct {
             const stamp = worktree.stamp orelse continue;
             const clean: ?bool = zigbuildx.core.Git.isClean(self.allocator, self.io, worktree.dir) catch null;
             const ahead = zigbuildx.core.Git.isAhead(self.allocator, self.io, worktree.dir, stamp.sha) catch false;
-            const state = if (clean) |is_clean| (if (is_clean) "clean" else "dirty") else "unknown";
-            try writer.print("{s}  {t} {s}  {s}  {s}{s}", .{ worktree.rel, stamp.pin.kind, stamp.pin.value, Self.short(stamp.sha), state, if (ahead) ", ahead" else "" });
+            const state = if (clean) |is_clean| switch (is_clean) {
+                true => "clean",
+                false => "dirty",
+            } else "unknown";
+            const ahead_note = if (ahead) ", ahead" else "";
+            try writer.print("{s}  {t} {s}  {s}  {s}{s}", .{ worktree.rel, stamp.pin.kind, stamp.pin.value, Self.short(stamp.sha), state, ahead_note });
             if (stamp.pin.kind == .tag) {
                 const now = self.lookup(stamp.checkout, stamp.pin) catch null;
-                if (now) |sha| if (!std.mem.eql(u8, sha, stamp.sha)) try writer.print("  (tag moved upstream to {s}; not followed)", .{Self.short(sha)});
+                if (now) |sha| {
+                    if (!std.mem.eql(u8, sha, stamp.sha)) {
+                        try writer.print("  (tag moved upstream to {s}; not followed)", .{Self.short(sha)});
+                    }
+                }
             }
             try writer.writeByte('\n');
         }
-        for (self.orphans.items) |rel| try writer.print("{s}  orphaned\n", .{rel});
+        for (self.orphans.items) |rel| {
+            try writer.print("{s}  orphaned\n", .{rel});
+        }
     }
 
     /// Takes the lock that serialises concurrent builds of this consumer.
@@ -339,31 +368,44 @@ pub const Sync = struct {
             const pin = try self.pinOf(manifest.name, entry);
             const source = try self.sourceOf(manifest.name, entry);
             const archive = if (source) |from| from == .archive else false;
-            if (pin != null and archive) return self.fail("{s} pins {s}, but an .archive dependency is pinned by its URL alone", .{ manifest.name, entry.name });
+            if (pin != null and archive) {
+                return self.fail("{s} pins {s}, but an .archive dependency is pinned by its URL alone", .{ manifest.name, entry.name });
+            }
             const path = entry.path orelse {
-                if (pin != null and is_root) return self.fail("{s} pins {s}, which is not a worktree dependency (its .path must be under deps/)", .{ manifest.name, entry.name });
-                if (archive and is_root) return self.fail("{s} names an .archive for {s}, which has no .path to unpack it at", .{ manifest.name, entry.name });
+                if (pin != null and is_root) {
+                    return self.fail("{s} pins {s}, which is not a worktree dependency (its .path must be under deps/)", .{ manifest.name, entry.name });
+                }
+                if (archive and is_root) {
+                    return self.fail("{s} names an .archive for {s}, which has no .path to unpack it at", .{ manifest.name, entry.name });
+                }
                 continue;
             };
             const resolved = try std.Io.Dir.path.resolveAlloc(self.allocator, &.{ dir, path });
             const pinnable = self.isWorktreePath(resolved);
-            if (pin) |outside| if (!pinnable) {
-                // A sibling may follow a branch or sit at a tag; only a worktree can be frozen at a SHA.
-                if (outside.kind != .sha) {
+            if (pin) |outside| {
+                if (!pinnable) {
+                    // A sibling may follow a branch or sit at a tag; only a worktree can be frozen at a SHA.
+                    if (outside.kind == .sha) {
+                        return self.failSha(manifest.name, entry.name);
+                    }
                     try self.addSibling(resolved, source, outside, manifest.name);
                     continue;
                 }
-                if (is_root) return self.fail("{s} pins {s} to a {t}, but a .sha dependency's .path must be under deps/", .{ manifest.name, entry.name, outside.kind });
-                continue;
-            };
+            }
             const rel = try self.relativeToRoot(resolved);
             // The first declaration of a path wins, pinned or not.
             if (self.find(resolved)) |existing| {
-                if (pin) |wanted| if (!existing.pin.satisfies(wanted)) log.warn("{s} pins {s} to {t} {s}; using {s}'s {t} {s}", .{ manifest.name, existing.rel, wanted.kind, wanted.value, existing.declared_by, existing.pin.kind, existing.pin.value });
+                if (pin) |wanted| {
+                    if (!existing.pin.satisfies(wanted)) {
+                        log.warn("{s} pins {s} to {t} {s}; using {s}'s {t} {s}", .{ manifest.name, existing.rel, wanted.kind, wanted.value, existing.declared_by, existing.pin.kind, existing.pin.value });
+                    }
+                }
                 continue;
             }
             if (Self.containsPath(self.unpinned.items, resolved)) {
-                if (pin) |wanted| log.warn("{s} pins {s} to {t} {s}; using the path as is, as an earlier declaration does", .{ manifest.name, rel, wanted.kind, wanted.value });
+                if (pin) |wanted| {
+                    log.warn("{s} pins {s} to {t} {s}; using the path as is, as an earlier declaration does", .{ manifest.name, rel, wanted.kind, wanted.value });
+                }
                 continue;
             }
             // Unpinned: the path is used as is. Under deps/ the root clones or
@@ -376,7 +418,11 @@ pub const Sync = struct {
                     continue;
                 }
                 try self.unpinned.append(self.allocator, resolved);
-                if (is_root) if (source) |from| try self.materialize(resolved, from, null);
+                if (is_root) {
+                    if (source) |from| {
+                        try self.materialize(resolved, from, null);
+                    }
+                }
                 continue;
             };
             try self.worktrees.append(self.allocator, .{
@@ -403,12 +449,16 @@ pub const Sync = struct {
         var count: usize = 0;
         inline for (.{ "sha", "tag", "branch" }) |field| {
             if (@field(entry, field)) |value| {
-                if (!mod.Pin.isValidValue(value)) return self.fail("{s}: {s} has an invalid .{s}: \"{s}\"", .{ package, entry.name, field, value });
+                if (!mod.Pin.isValidValue(value)) {
+                    return self.fail("{s}: {s} has an invalid .{s}: \"{s}\"", .{ package, entry.name, field, value });
+                }
                 pin = .{ .kind = @field(mod.PinKind, field), .value = value };
                 count += 1;
             }
         }
-        if (count > 1) return self.fail("{s}: {s} sets more than one of .sha, .tag and .branch", .{ package, entry.name });
+        if (count > 1) {
+            return self.fail("{s}: {s} sets more than one of .sha, .tag and .branch", .{ package, entry.name });
+        }
         return pin;
     }
 
@@ -417,11 +467,21 @@ pub const Sync = struct {
     /// - `self`: The run.
     /// - `package`: The declaring package, for the message.
     /// - `entry`: The dependency.
-    /// - Returns: The ref, or `null` for none or a `.sha`; `error.DepsFailed` when it sets more than one pin.
+    /// - Returns: The ref, or `null` for none; `error.DepsFailed` for a `.sha` or more than one pin.
     fn siblingRef(self: *Self, package: []const u8, entry: mod.Entry) !?mod.Pin {
         const pin = try self.pinOf(package, entry) orelse return null;
-        // Only a worktree is frozen at a SHA.
-        return if (pin.kind == .sha) null else pin;
+        // Ignoring it would build another commit than the manifest names.
+        return if (pin.kind == .sha) self.failSha(package, entry.name) else pin;
+    }
+
+    /// Fails for a `.sha` on a dependency that is no worktree.
+    ///
+    /// - `self`: The run.
+    /// - `package`: The declaring package.
+    /// - `name`: The dependency.
+    /// - Returns: `error.DepsFailed` always, or allocation errors.
+    fn failSha(self: *Self, package: []const u8, name: []const u8) error{ DepsFailed, OutOfMemory } {
+        return self.fail("{s} pins {s} to a .sha, but a .sha dependency's .path must be under deps/, in a build that calls Deps.sync; use .tag or .branch", .{ package, name });
     }
 
     /// Names a sibling's ref for messages.
@@ -463,7 +523,9 @@ pub const Sync = struct {
     /// - Returns: `false` for an archive or a directory with no `.git`; IO errors.
     fn isOwnCheckout(self: *const Self, dir: []const u8, action: []const u8) !bool {
         // An archive's URL is its pin: `ensureArchive` has already brought it in line.
-        if (Self.containsPath(self.archives.items, dir)) return false;
+        if (Self.containsPath(self.archives.items, dir)) {
+            return false;
+        }
         // A directory inside some other repository is not its own checkout: leave that repository alone.
         if (!try zigbuildx.core.File.exists(self.io, try std.Io.Dir.path.join(self.allocator, &.{ dir, ".git" }))) {
             log.info("not {s} {s}: it is not a git checkout", .{ action, try self.relativeToRoot(dir) });
@@ -479,9 +541,15 @@ pub const Sync = struct {
     /// - `entry`: The dependency.
     /// - Returns: The source, or `null` when it names none; `error.DepsFailed` when it sets both `.clone` and `.archive`.
     fn sourceOf(self: *Self, package: []const u8, entry: mod.Entry) !?mod.Source {
-        if (entry.clone != null and entry.archive != null) return self.fail("{s}: {s} sets both .clone and .archive", .{ package, entry.name });
-        if (entry.clone) |url| return .{ .clone = url };
-        if (entry.archive) |url| return .{ .archive = url };
+        if (entry.clone != null and entry.archive != null) {
+            return self.fail("{s}: {s} sets both .clone and .archive", .{ package, entry.name });
+        }
+        if (entry.clone) |url| {
+            return mod.Source{ .clone = url };
+        }
+        if (entry.archive) |url| {
+            return mod.Source{ .archive = url };
+        }
         return null;
     }
 
@@ -492,7 +560,9 @@ pub const Sync = struct {
     /// - Returns: `true` for a worktree dependency's path.
     fn isWorktreePath(self: *const Self, path: []const u8) bool {
         const parent = std.Io.Dir.path.dirname(path) orelse return false;
-        if (!std.mem.eql(u8, std.Io.Dir.path.basename(parent), "deps")) return false;
+        if (!std.mem.eql(u8, std.Io.Dir.path.basename(parent), "deps")) {
+            return false;
+        }
         return std.mem.startsWith(u8, parent, self.root) and parent.len > self.root.len and std.Io.Dir.path.isSep(parent[self.root.len]);
     }
 
@@ -507,7 +577,9 @@ pub const Sync = struct {
         // `deps/mid/deps/x` gets `<consumer>/mid`, so two worktrees of one checkout never want the same branch.
         var parts = std.mem.tokenizeAny(u8, std.Io.Dir.path.dirname(rel) orelse "", "/\\");
         while (parts.next()) |part| {
-            if (std.mem.eql(u8, part, "deps")) continue;
+            if (std.mem.eql(u8, part, "deps")) {
+                continue;
+            }
             try prefix.append(self.allocator, '/');
             try prefix.appendSlice(self.allocator, part);
         }
@@ -521,7 +593,9 @@ pub const Sync = struct {
     /// - Returns: The worktree, or `null`.
     fn find(self: *const Self, dir: []const u8) ?*const Worktree {
         for (self.worktrees.items) |*worktree| {
-            if (std.mem.eql(u8, worktree.dir, dir)) return worktree;
+            if (std.mem.eql(u8, worktree.dir, dir)) {
+                return worktree;
+            }
         }
         return null;
     }
@@ -534,7 +608,9 @@ pub const Sync = struct {
     fn containsPath(paths: []const []const u8, path: []const u8) bool {
         // Few paths: a scan is cheaper than a map.
         for (paths) |candidate| {
-            if (std.mem.eql(u8, candidate, path)) return true;
+            if (std.mem.eql(u8, candidate, path)) {
+                return true;
+            }
         }
         return false;
     }
@@ -550,12 +626,15 @@ pub const Sync = struct {
         switch (source) {
             .clone => |url| {
                 if (!try zigbuildx.core.File.exists(self.io, path)) {
-                    try zigbuildx.core.Git.clone(self.io, url, path, if (ref) |pin| pin.value else null);
+                    const ref_name: ?[]const u8 = if (ref) |pin| pin.value else null;
+                    try zigbuildx.core.Git.clone(self.io, url, path, ref_name);
                     self.changed = true;
                     return;
                 }
                 // The steady state: a stat or two, no git.
-                if (try self.isPackage(path)) return;
+                if (try self.isPackage(path)) {
+                    return;
+                }
                 try self.repair(path, url, ref);
             },
             // Also unpacked again when its URL changed.
@@ -570,7 +649,9 @@ pub const Sync = struct {
     /// - Returns: `true` when either file is there; IO errors.
     fn isPackage(self: *const Self, dir: []const u8) !bool {
         for ([_][]const u8{ "build.zig.zon", "build.zig" }) |name| {
-            if (try zigbuildx.core.File.exists(self.io, try std.Io.Dir.path.join(self.allocator, &.{ dir, name }))) return true;
+            if (try zigbuildx.core.File.exists(self.io, try std.Io.Dir.path.join(self.allocator, &.{ dir, name }))) {
+                return true;
+            }
         }
         return false;
     }
@@ -588,17 +669,20 @@ pub const Sync = struct {
         if (!try self.holdsOnlyGit(path) or try zigbuildx.core.Git.revParse(self.allocator, self.io, path, "HEAD") != null) {
             return self.fail("{s} exists but is not a Zig package (no build.zig.zon); move it aside and re-run", .{rel});
         }
-        if (ref) |pin| if (pin.kind == .tag) {
-            try zigbuildx.core.Git.fetch(self.allocator, self.io, path, "origin");
-            const sha = try zigbuildx.core.Git.revParse(self.allocator, self.io, path, try self.tagRef(pin.value)) orelse {
-                return self.fail("{s} is an empty checkout and {s} has no tag {s}", .{ rel, url, pin.value });
-            };
-            try zigbuildx.core.Git.checkoutDetached(self.allocator, self.io, path, sha);
-            log.info("filled in the empty checkout {s} from {s} (tag {s})", .{ rel, url, pin.value });
-            self.changed = true;
-            return;
-        };
-        const wanted = (if (ref) |pin| pin.value else null) orelse try zigbuildx.core.Git.remoteHead(self.allocator, self.io, path) orelse {
+        if (ref) |pin| {
+            if (pin.kind == .tag) {
+                try zigbuildx.core.Git.fetch(self.allocator, self.io, path, "origin");
+                const sha = try zigbuildx.core.Git.revParse(self.allocator, self.io, path, try self.tagRef(pin.value)) orelse {
+                    return self.fail("{s} is an empty checkout and {s} has no tag {s}", .{ rel, url, pin.value });
+                };
+                try zigbuildx.core.Git.checkoutDetached(self.allocator, self.io, path, sha);
+                log.info("filled in the empty checkout {s} from {s} (tag {s})", .{ rel, url, pin.value });
+                self.changed = true;
+                return;
+            }
+        }
+        const ref_name: ?[]const u8 = if (ref) |pin| pin.value else null;
+        const wanted = ref_name orelse try zigbuildx.core.Git.remoteHead(self.allocator, self.io, path) orelse {
             return self.fail("{s} is an empty checkout and {s} has no commits yet; push, then re-run", .{ rel, url });
         };
         try zigbuildx.core.Git.fetch(self.allocator, self.io, path, "origin");
@@ -621,7 +705,9 @@ pub const Sync = struct {
         var found_git = false;
         var it = handle.iterate();
         while (try it.next(self.io)) |item| {
-            if (!std.mem.eql(u8, item.name, ".git") or item.kind != .directory) return false;
+            if (!std.mem.eql(u8, item.name, ".git") or item.kind != .directory) {
+                return false;
+            }
             found_git = true;
         }
         return found_git;
@@ -634,14 +720,18 @@ pub const Sync = struct {
     /// - `url`: The zip's URL.
     /// - Returns: `error.DepsFailed` when the path holds something else or cannot be unpacked, or IO errors.
     fn ensureArchive(self: *Self, path: []const u8, url: []const u8) !void {
-        if (!Self.containsPath(self.archives.items, path)) try self.archives.append(self.allocator, path);
+        if (!Self.containsPath(self.archives.items, path)) {
+            try self.archives.append(self.allocator, path);
+        }
         const rel = try self.relativeToRoot(path);
         if (try zigbuildx.core.File.exists(self.io, path)) {
             const unpacked = try mod.ZipArchive.source(self.allocator, self.io, path) orelse {
                 return self.fail("{s} exists but zigbuildx did not unpack it (it has no {s}); move it aside and re-run", .{ rel, mod.ZipArchive.stamp_name });
             };
             // The stamp records the URL: an unchanged one costs a read and no download.
-            if (std.mem.eql(u8, unpacked, url)) return;
+            if (std.mem.eql(u8, unpacked, url)) {
+                return;
+            }
             log.info("{s} was unpacked from {s}; replacing it", .{ rel, unpacked });
         }
         mod.ZipArchive.unpack(self.allocator, self.io, url, path) catch |err| {
@@ -664,7 +754,9 @@ pub const Sync = struct {
             // A later declaration that names no ref has nothing to disagree with.
             if (ref) |want| {
                 const agrees = if (first.ref) |had| had.satisfies(want) else false;
-                if (!agrees) log.warn("{s} wants {s} at {t} {s}; {s}'s declaration wins ({s})", .{ declared_by, try self.relativeToRoot(path), want.kind, want.value, first.declared_by, try self.describeRef(first.ref) });
+                if (!agrees) {
+                    log.warn("{s} wants {s} at {t} {s}; {s}'s declaration wins ({s})", .{ declared_by, try self.relativeToRoot(path), want.kind, want.value, first.declared_by, try self.describeRef(first.ref) });
+                }
             }
             return;
         }
@@ -680,7 +772,9 @@ pub const Sync = struct {
     /// - Returns: The sibling, or `null`.
     fn findSibling(self: *const Self, dir: []const u8) ?*const Sibling {
         for (self.siblings.items) |*sibling| {
-            if (std.mem.eql(u8, sibling.dir, dir)) return sibling;
+            if (std.mem.eql(u8, sibling.dir, dir)) {
+                return sibling;
+            }
         }
         return null;
     }
@@ -698,10 +792,19 @@ pub const Sync = struct {
             for (manifest.entries) |entry| {
                 const path = entry.path orelse continue;
                 const resolved = try std.Io.Dir.path.resolveAlloc(self.allocator, &.{ dir, path });
-                if (self.isWorktreePath(resolved)) continue;
+                if (self.isWorktreePath(resolved)) {
+                    continue;
+                }
                 const pin = try self.pinOf(manifest.name, entry);
-                // Only a worktree is frozen at a SHA, and a pin under the sibling's own `deps/` is its worktree, not a sibling.
-                if (pin) |pinned| if (pinned.kind == .sha or std.mem.eql(u8, std.Io.Dir.path.basename(std.Io.Dir.path.dirname(resolved) orelse ""), "deps")) continue;
+                if (pin) |pinned| {
+                    // A pin under the sibling's own `deps/` is its worktree, not a sibling.
+                    if (std.mem.eql(u8, std.Io.Dir.path.basename(std.Io.Dir.path.dirname(resolved) orelse ""), "deps")) {
+                        continue;
+                    }
+                    if (pinned.kind == .sha) {
+                        return self.failSha(manifest.name, entry.name);
+                    }
+                }
                 try self.addSibling(resolved, try self.sourceOf(manifest.name, entry), pin, manifest.name);
             }
         }
@@ -712,18 +815,24 @@ pub const Sync = struct {
     /// - `self`: The run.
     /// - `sibling`: The sibling.
     /// - Returns: The revision to fast-forward to (`@{u}` or `refs/remotes/origin/<branch>`), or `null` when it is left alone; IO errors.
-    fn siblingTip(self: *Self, sibling: Sibling) !?[]const u8 {
+    fn siblingTip(self: *const Self, sibling: Sibling) !?[]const u8 {
         const dir = sibling.dir;
-        if (!try self.isOwnCheckout(dir, "updating")) return null;
-        const rel = try self.relativeToRoot(dir);
-        if (sibling.ref) |ref| if (ref.kind == .tag) {
-            // A tag is never fetched or moved; a sibling that left it is the developer's choice, but worth a word.
-            const tag = zigbuildx.core.Git.revParse(self.allocator, self.io, dir, try self.tagRef(ref.value)) catch null;
-            const head = zigbuildx.core.Git.revParse(self.allocator, self.io, dir, "HEAD") catch null;
-            const at_tag = tag != null and head != null and std.mem.eql(u8, tag.?, head.?);
-            if (!at_tag) log.warn("{s} is not at tag {s}, which {s} wants; left as it is", .{ rel, ref.value, sibling.declared_by });
+        if (!try self.isOwnCheckout(dir, "updating")) {
             return null;
-        };
+        }
+        const rel = try self.relativeToRoot(dir);
+        if (sibling.ref) |ref| {
+            if (ref.kind == .tag) {
+                // A tag is never fetched or moved; a sibling that left it is the developer's choice, but worth a word.
+                const tag = zigbuildx.core.Git.revParse(self.allocator, self.io, dir, try self.tagRef(ref.value)) catch null;
+                const head = zigbuildx.core.Git.revParse(self.allocator, self.io, dir, "HEAD") catch null;
+                const at_tag = tag != null and head != null and std.mem.eql(u8, tag.?, head.?);
+                if (!at_tag) {
+                    log.warn("{s} is not at tag {s}, which {s} wants; left as it is", .{ rel, ref.value, sibling.declared_by });
+                }
+                return null;
+            }
+        }
         const current = (zigbuildx.core.Git.currentBranch(self.allocator, self.io, dir) catch return null) orelse {
             log.info("not updating {s}: HEAD is detached", .{rel});
             return null;
@@ -754,7 +863,9 @@ pub const Sync = struct {
     /// - Returns: The target, or `null` for an archive or a directory that is no git checkout; `error.DepsFailed` when it has work of its own or its remote has no commits, or IO and git errors.
     fn siblingTarget(self: *Self, sibling: Sibling) !?SiblingTarget {
         const dir = sibling.dir;
-        if (!try self.isOwnCheckout(dir, "checking")) return null;
+        if (!try self.isOwnCheckout(dir, "checking")) {
+            return null;
+        }
         const rel = try self.relativeToRoot(dir);
         // Work of its own is never moved, and a build of something else is no distribution build: fail.
         if (!try zigbuildx.core.Git.isClean(self.allocator, self.io, dir)) {
@@ -778,9 +889,19 @@ pub const Sync = struct {
                 const rev = try self.tagRef(ref.value);
                 // A tag the checkout already has is not fetched again: a tag is not expected to move.
                 const known = try zigbuildx.core.Git.revParse(self.allocator, self.io, dir, rev) != null;
-                break :blk .{ .sibling = sibling, .ref = ref, .rev = rev, .fetch = !known };
+                break :blk SiblingTarget{
+                    .sibling = sibling,
+                    .ref = ref,
+                    .rev = rev,
+                    .fetch = !known,
+                };
             },
-            .branch => .{ .sibling = sibling, .ref = ref, .rev = try self.originRef(ref.value), .fetch = true },
+            .branch => SiblingTarget{
+                .sibling = sibling,
+                .ref = ref,
+                .rev = try self.originRef(ref.value),
+                .fetch = true,
+            },
             // `siblingRef` and `collect` never give a sibling a SHA.
             .sha => unreachable,
         };
@@ -799,7 +920,9 @@ pub const Sync = struct {
         };
         const head = try zigbuildx.core.Git.revParse(self.allocator, self.io, dir, "HEAD") orelse "";
         // The build reads files, not refs: a checkout already at the commit is left on its branch or detached.
-        if (std.mem.eql(u8, head, sha)) return false;
+        if (std.mem.eql(u8, head, sha)) {
+            return false;
+        }
         switch (target.ref.kind) {
             .tag => try zigbuildx.core.Git.checkoutDetached(self.allocator, self.io, dir, sha),
             .branch => {
@@ -849,8 +972,12 @@ pub const Sync = struct {
         const children = try self.allocator.alloc(?std.process.Child, dirs.len);
         // All started before any is waited for: each is a round trip, so they overlap, and
         // processes need no threads (a build runner is compiled single-threaded).
-        for (dirs, remotes, children) |dir, remote, *child| child.* = zigbuildx.core.Git.startFetch(self.io, dir, remote) catch null;
-        for (children, fetched) |*child, *ok| ok.* = if (child.*) |*running| zigbuildx.core.Git.finishFetch(self.io, running) else false;
+        for (dirs, remotes, children) |dir, remote, *child| {
+            child.* = zigbuildx.core.Git.startFetch(self.io, dir, remote) catch null;
+        }
+        for (children, fetched) |*child, *ok| {
+            ok.* = if (child.*) |*running| zigbuildx.core.Git.finishFetch(self.io, running) else false;
+        }
         return fetched;
     }
 
@@ -875,7 +1002,9 @@ pub const Sync = struct {
             return self.fail("{s} exists but zigbuildx did not create it (it has no stamp); move it aside and re-run", .{worktree.rel});
         }
         const build_zig = try std.Io.Dir.path.join(self.allocator, &.{ worktree.dir, "build.zig" });
-        if (!try zigbuildx.core.File.exists(self.io, build_zig)) return self.fail("{s} has no build.zig; a worktree dependency must be a Zig package", .{worktree.rel});
+        if (!try zigbuildx.core.File.exists(self.io, build_zig)) {
+            return self.fail("{s} has no build.zig; a worktree dependency must be a Zig package", .{worktree.rel});
+        }
     }
 
     /// Creates a worktree, cloning its checkout first when that is absent.
@@ -921,7 +1050,8 @@ pub const Sync = struct {
             try zigbuildx.core.Git.checkoutDetached(self.allocator, self.io, worktree.dir, target.sha);
         } else {
             const reuse = try zigbuildx.core.Git.branchExists(self.allocator, self.io, worktree.dir, target.branch);
-            try zigbuildx.core.Git.checkoutBranch(self.allocator, self.io, worktree.dir, target.branch, if (reuse) null else target.sha);
+            const start: ?[]const u8 = if (reuse) null else target.sha;
+            try zigbuildx.core.Git.checkoutBranch(self.allocator, self.io, worktree.dir, target.branch, start);
         }
         try self.writeStamp(worktree, target);
         log.info("moved {s} from {t} {s} to {t} {s}", .{ worktree.rel, old.pin.kind, old.pin.value, target.pin.kind, target.pin.value });
@@ -940,7 +1070,7 @@ pub const Sync = struct {
             break :blk try self.lookup(worktree.checkout, pin);
         } orelse return self.fail("{s}: {t} {s} is not in {s}, even after git fetch", .{ worktree.rel, pin.kind, pin.value, worktree.checkout });
         const branch = if (pin.follows()) try self.allocator.print("{s}/{s}", .{ worktree.branch_prefix, pin.value }) else "";
-        return .{ .sha = sha, .pin = pin, .branch = branch };
+        return Target{ .sha = sha, .pin = pin, .branch = branch };
     }
 
     /// Looks a resolved pin up in a checkout without fetching.
@@ -968,15 +1098,21 @@ pub const Sync = struct {
         try dirs.append(self.allocator, try std.Io.Dir.path.join(self.allocator, &.{ self.root, "deps" }));
         for (self.worktrees.items) |worktree| {
             const parent = std.Io.Dir.path.dirname(worktree.dir).?;
-            if (!Self.containsPath(dirs.items, parent)) try dirs.append(self.allocator, parent);
+            if (!Self.containsPath(dirs.items, parent)) {
+                try dirs.append(self.allocator, parent);
+            }
             // Its own `deps/` too: a worktree it no longer declares is an orphan there.
             const own = try std.Io.Dir.path.join(self.allocator, &.{ worktree.dir, "deps" });
-            if (!Self.containsPath(dirs.items, own)) try dirs.append(self.allocator, own);
+            if (!Self.containsPath(dirs.items, own)) {
+                try dirs.append(self.allocator, own);
+            }
         }
         for (dirs.items) |deps| {
             for (try self.stampedIn(deps)) |path| {
                 // A path still declared unpinned keeps what is there; its old stamp is left alone.
-                if (self.find(path) == null and !Self.containsPath(self.unpinned.items, path)) try self.removeOrphan(path);
+                if (self.find(path) == null and !Self.containsPath(self.unpinned.items, path)) {
+                    try self.removeOrphan(path);
+                }
             }
         }
     }
@@ -996,7 +1132,9 @@ pub const Sync = struct {
         var paths: std.ArrayList([]const u8) = .empty;
         var it = dir.iterate();
         while (try it.next(self.io)) |item| {
-            if (item.kind != .file or !std.mem.endsWith(u8, item.name, ".rev")) continue;
+            if (item.kind != .file or !std.mem.endsWith(u8, item.name, ".rev")) {
+                continue;
+            }
             try paths.append(self.allocator, try std.Io.Dir.path.join(self.allocator, &.{ deps, item.name[0 .. item.name.len - ".rev".len] }));
         }
         return paths.items;
@@ -1018,7 +1156,11 @@ pub const Sync = struct {
             // Its own worktrees go first: `git worktree remove` would delete them with it, and
             // `deps/` is git-ignored, so its own status cannot see their work.
             const nested = try std.Io.Dir.path.join(self.allocator, &.{ path, "deps" });
-            for (try self.stampedIn(nested)) |inner| if (self.find(inner) == null) try self.removeOrphan(inner);
+            for (try self.stampedIn(nested)) |inner| {
+                if (self.find(inner) == null) {
+                    try self.removeOrphan(inner);
+                }
+            }
             if ((try self.stampedIn(nested)).len > 0) {
                 log.warn("{s} is no longer a dependency, but it holds a worktree that stays; left in place", .{rel});
                 try self.orphans.append(self.allocator, rel);
@@ -1085,7 +1227,12 @@ pub const Sync = struct {
     /// - Returns: IO and git errors.
     fn writeStamp(self: *const Self, worktree: *Worktree, target: Target) !void {
         const head = try zigbuildx.core.Git.revParse(self.allocator, self.io, worktree.dir, "HEAD") orelse target.sha;
-        const stamp = mod.Stamp{ .pin = target.pin, .sha = head, .branch = target.branch, .checkout = worktree.checkout };
+        const stamp = mod.Stamp{
+            .pin = target.pin,
+            .sha = head,
+            .branch = target.branch,
+            .checkout = worktree.checkout,
+        };
         const path = try self.stampPath(worktree.dir);
         try zigbuildx.core.File.createParentDir(self.io, path);
         try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = path, .data = try stamp.serialize(self.allocator) });
@@ -1108,7 +1255,9 @@ pub const Sync = struct {
     /// - `stamp`: Its stamp.
     /// - Returns: The commit; allocation errors.
     fn workBase(self: *const Self, dir: []const u8, stamp: mod.Stamp) ![]const u8 {
-        if (!stamp.pin.follows()) return stamp.sha;
+        if (!stamp.pin.follows()) {
+            return stamp.sha;
+        }
         const tip = (zigbuildx.core.Git.revParse(self.allocator, self.io, dir, try self.originRef(stamp.pin.value)) catch null) orelse return stamp.sha;
         // Commits pushed from the worktree are upstream's now, not its own.
         const pushed = zigbuildx.core.Git.isAncestor(self.allocator, self.io, dir, stamp.sha, tip) catch false;
@@ -1124,9 +1273,13 @@ pub const Sync = struct {
     fn describeLocalWork(self: *const Self, dir: []const u8, base: []const u8) ?[]const u8 {
         // A `git` failure counts as work, so a checkout that cannot be inspected is left alone.
         const clean = zigbuildx.core.Git.isClean(self.allocator, self.io, dir) catch false;
-        if (!clean) return "uncommitted changes";
+        if (!clean) {
+            return "uncommitted changes";
+        }
         const ahead = zigbuildx.core.Git.isAhead(self.allocator, self.io, dir, base) catch true;
-        if (ahead) return "commits of its own";
+        if (ahead) {
+            return "commits of its own";
+        }
         return null;
     }
 
@@ -1148,7 +1301,9 @@ pub const Sync = struct {
 test "sync creates worktrees for a SHA, a tag and a branch, then stays put" {
     var tree = try zigbuildx.testing.TestTree.init();
     defer tree.deinit();
-    for ([_][]const u8{ "bysha", "bytag", "bybranch" }) |name| try tree.upstream(name, "");
+    for ([_][]const u8{ "bysha", "bytag", "bybranch" }) |name| {
+        try tree.upstream(name, "");
+    }
     const sha = try tree.rev("origin/bysha", "HEAD");
     try tree.consumer(try std.mem.concat(tree.allocator(), u8, &.{
         try tree.dep("bysha", try tree.allocator().print(".sha = \"{s}\",", .{sha[0..10]})),
@@ -1220,7 +1375,9 @@ test "update fast-forwards a branch worktree and skips a dirty one" {
     try tree.upstream("dirty", "");
     try tree.consumer(try std.mem.concat(tree.allocator(), u8, &.{ try tree.dep("clean", ".branch = \"main\","), try tree.dep("dirty", ".branch = \"main\",") }));
     _ = try tree.sync();
-    for ([_][]const u8{ "origin/clean", "origin/dirty" }) |sub| try tree.commit(try tree.path(sub), "two");
+    for ([_][]const u8{ "origin/clean", "origin/dirty" }) |sub| {
+        try tree.commit(try tree.path(sub), "two");
+    }
     try tree.write("consumer/deps/dirty/scratch", "x");
 
     var run_ = try tree.sync();
@@ -1369,6 +1526,33 @@ test "cloneSiblings follows siblings through a cycle and leaves their pins alone
     try std.testing.expectEqual(3, run_.siblings.items.len);
 }
 
+test "cloneSiblings refuses a SHA, in the root's manifest or a sibling's, and leaves a sibling's own worktree pin alone" {
+    var tree = try zigbuildx.testing.TestTree.init();
+    defer tree.deinit();
+    try tree.upstream("leaf", "");
+    for ([_][]const u8{ try tree.siblingWith("leaf", ".sha = \"0123456\","), try tree.dep("leaf", ".sha = \"0123456\",") }) |pinned| {
+        try tree.consumer(pinned);
+        var root_pins = Sync.init(tree.allocator(), tree.io, try tree.path("consumer"));
+        try std.testing.expectError(error.DepsFailed, root_pins.cloneSiblings());
+        try std.testing.expect(std.mem.find(u8, root_pins.problem, "consumer pins leaf to a .sha") != null);
+    }
+    // Refused before anything is cloned at another commit.
+    try std.testing.expectError(error.FileNotFound, tree.tmp.dir.access(tree.io, "leaf", .{}));
+
+    try tree.upstream("mid", try tree.siblingWith("leaf", ".sha = \"0123456\","));
+    try tree.consumer(try tree.sibling("mid"));
+    var mid_pins = Sync.init(tree.allocator(), tree.io, try tree.path("consumer"));
+    try std.testing.expectError(error.DepsFailed, mid_pins.cloneSiblings());
+    try std.testing.expect(std.mem.find(u8, mid_pins.problem, "mid pins leaf to a .sha") != null);
+    try std.testing.expect(std.mem.find(u8, try tree.syncFails(), "mid pins leaf to a .sha") != null);
+
+    // Under the sibling's own `deps/`, it is that package's worktree.
+    try tree.upstream("other", try tree.dep("leaf", ".sha = \"0123456\","));
+    try tree.consumer(try tree.sibling("other"));
+    var worktree_pin = Sync.init(tree.allocator(), tree.io, try tree.path("consumer"));
+    try worktree_pin.cloneSiblings();
+}
+
 test "updateSiblings fast-forwards a sibling and its own sibling, then stays put" {
     var tree = try zigbuildx.testing.TestTree.init();
     defer tree.deinit();
@@ -1376,7 +1560,9 @@ test "updateSiblings fast-forwards a sibling and its own sibling, then stays put
     try tree.upstream("mid", try tree.sibling("leaf"));
     try tree.consumer(try tree.sibling("mid"));
     _ = try tree.sync();
-    for ([_][]const u8{ "origin/mid", "origin/leaf" }) |sub| try tree.commit(try tree.path(sub), "two");
+    for ([_][]const u8{ "origin/mid", "origin/leaf" }) |sub| {
+        try tree.commit(try tree.path(sub), "two");
+    }
 
     var run_ = try tree.sync();
     try std.testing.expect(try run_.updateSiblings());
@@ -1400,7 +1586,9 @@ test "updateSiblings leaves a dirty, ahead, detached, untracked or non-git sibli
     try dependencies.appendSlice(tree.allocator(), ".plain = .{ .path = \"../plain\" },");
     try tree.consumer(dependencies.items);
     _ = try tree.sync();
-    for (names) |name| try tree.commit(try tree.path(try tree.allocator().print("origin/{s}", .{name})), "two");
+    for (names) |name| {
+        try tree.commit(try tree.path(try tree.allocator().print("origin/{s}", .{name})), "two");
+    }
     try tree.write("dirty/scratch", "x");
     try tree.commit(try tree.path("ahead"), "mine");
     const mine = try tree.rev("ahead", "HEAD");
@@ -1640,7 +1828,9 @@ test "cloneSiblings fills in an empty checkout at its tag" {
 test "a distribution build moves clean siblings to their refs, then stays put" {
     var tree = try zigbuildx.testing.TestTree.init();
     defer tree.deinit();
-    for ([_][]const u8{ "bytag", "bybranch", "noref" }) |name| try tree.upstream(name, "");
+    for ([_][]const u8{ "bytag", "bybranch", "noref" }) |name| {
+        try tree.upstream(name, "");
+    }
     // bytag is cloned on main, past v1; bybranch on main, not dev; noref on feature, not the default main.
     try tree.commit(try tree.path("origin/bytag"), "two");
     const bybranch = try tree.path("origin/bybranch");
@@ -1650,7 +1840,9 @@ test "a distribution build moves clean siblings to their refs, then stays put" {
     const noref = try tree.path("origin/noref");
     try tree.run(&.{ "git", "-C", noref, "branch", "feature" });
     try tree.commit(noref, "two");
-    for ([_][]const u8{ "bytag", "bybranch" }) |name| try tree.run(&.{ "git", "clone", "--quiet", try tree.path(try tree.allocator().print("origin/{s}", .{name})), try tree.path(name) });
+    for ([_][]const u8{ "bytag", "bybranch" }) |name| {
+        try tree.run(&.{ "git", "clone", "--quiet", try tree.path(try tree.allocator().print("origin/{s}", .{name})), try tree.path(name) });
+    }
     try tree.run(&.{ "git", "clone", "--quiet", "--branch", "feature", noref, try tree.path("noref") });
     try tree.consumer(try std.mem.concat(tree.allocator(), u8, &.{ try tree.siblingWith("bytag", ".tag = \"v1\","), try tree.siblingWith("bybranch", ".branch = \"dev\","), try tree.sibling("noref") }));
 

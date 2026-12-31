@@ -71,7 +71,12 @@ pub const SecretFile = struct {
         Self.watch(paths);
         errdefer Self.unwatch();
         try cwd.writeFile(io, .{ .sub_path = path, .data = secret, .flags = .{ .exclusive = true, .permissions = Self.permissions(0o600) } });
-        return .{ .allocator = allocator, .io = io, .paths = paths, .lock = lock };
+        return Self{
+            .allocator = allocator,
+            .io = io,
+            .paths = paths,
+            .lock = lock,
+        };
     }
 
     /// Removes the secret and its folder.
@@ -102,13 +107,17 @@ pub const SecretFile = struct {
         var names: std.ArrayList([]const u8) = .empty;
         var entries = dir.iterate();
         while (try entries.next(io)) |entry| {
-            if (entry.kind == .directory and std.mem.startsWith(u8, entry.name, prefix)) try names.append(scratch, try scratch.dupe(u8, entry.name));
+            if (entry.kind == .directory and std.mem.startsWith(u8, entry.name, prefix)) {
+                try names.append(scratch, try scratch.dupe(u8, entry.name));
+            }
         }
         for (names.items) |name| {
             const lock_path = try std.Io.Dir.path.join(scratch, &.{ name, Self.lock_name });
             // Another user's, one just being made, or no file at all, which opening could wait on.
             const stat = dir.statFile(io, lock_path, .{ .follow_symlinks = false }) catch continue;
-            if (stat.kind != .file) continue;
+            if (stat.kind != .file) {
+                continue;
+            }
             const lock = dir.openFile(io, lock_path, .{ .lock = .exclusive, .lock_nonblocking = true }) catch continue;
             defer lock.close(io);
             dir.deleteTree(io, name) catch |err| {
@@ -124,18 +133,26 @@ pub const SecretFile = struct {
     /// - `paths`: What it removes; they outlive `unwatch`.
     fn watch(paths: SecretPaths) void {
         Self.watched = paths;
-        if (builtin.os.tag == .windows) return;
+        if (builtin.os.tag == .windows) {
+            return;
+        }
         for (Self.signals) |signal| {
             // One ignored by whoever started the process (`nohup`) stays so.
-            if (Self.handlerOf(signal) != std.posix.SIG.IGN) Self.handle(signal, Self.onSignal);
+            if (Self.handlerOf(signal) != std.posix.SIG.IGN) {
+                Self.handle(signal, Self.onSignal);
+            }
         }
     }
 
     /// Gives the signals back their default action, which `watch` took.
     fn unwatch() void {
-        if (builtin.os.tag != .windows) for (Self.signals) |signal| {
-            if (Self.handlerOf(signal) != std.posix.SIG.IGN) Self.handle(signal, std.posix.SIG.DFL);
-        };
+        if (builtin.os.tag != .windows) {
+            for (Self.signals) |signal| {
+                if (Self.handlerOf(signal) != std.posix.SIG.IGN) {
+                    Self.handle(signal, std.posix.SIG.DFL);
+                }
+            }
+        }
         Self.watched = null;
     }
 
@@ -202,7 +219,7 @@ const TestFolder = struct {
     fn init() !Self {
         var tmp = std.testing.tmpDir(.{ .iterate = true });
         errdefer tmp.cleanup();
-        return .{ .tmp = tmp, .path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator) };
+        return Self{ .tmp = tmp, .path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator) };
     }
 
     /// Removes the folder.
@@ -217,7 +234,7 @@ const TestFolder = struct {
     ///
     /// - `self`: The folder.
     /// - Returns: The count; IO errors.
-    fn count(self: *Self) !usize {
+    fn count(self: *const Self) !usize {
         var found: usize = 0;
         var entries = self.tmp.dir.iterate();
         while (try entries.next(std.testing.io)) |_| found += 1;
@@ -264,7 +281,9 @@ test "a secret is the owner's file in the owner's folder, and gone after" {
 }
 
 test "what a signal does removes the secret and its folder" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    if (builtin.os.tag == .windows) {
+        return error.SkipZigTest;
+    }
     var folder = try TestFolder.init();
     defer folder.deinit();
     var file = try SecretFile.init(std.testing.allocator, std.testing.io, folder.path, "secret-", "key", "PRIVATE");

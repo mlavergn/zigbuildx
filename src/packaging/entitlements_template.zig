@@ -47,7 +47,7 @@ pub const EntitlementsTemplate = struct {
     /// - `text`: The text; it outlives the template.
     /// - Returns: The template.
     pub fn init(text: []const u8) Self {
-        return .{ .text = text };
+        return Self{ .text = text };
     }
 
     /// Reports whether the text names any variable, known or not.
@@ -70,9 +70,13 @@ pub const EntitlementsTemplate = struct {
             const after = rest[start + Self.opening.len ..];
             const end = std.mem.findAny(u8, after, ")<\n") orelse after.len;
             const name = after[0..end];
-            if (end == after.len or after[end] != ')') return try allocator.print("name a variable with no closing parenthesis, $({s}", .{name});
+            if (end == after.len or after[end] != ')') {
+                return try allocator.print("name a variable with no closing parenthesis, $({s}", .{name});
+            }
             const variable = EntitlementsVariable.fromName(name) orelse return try allocator.print("name $({s}), which is none of $(AppIdentifierPrefix), $(CFBundleIdentifier) and $(TeamIdentifier)", .{name});
-            if (variable.needsTeam() and !has_team) return try allocator.print("name $({s}), and only a store or a provisioning profile says which team signs", .{name});
+            if (variable.needsTeam() and !has_team) {
+                return try allocator.print("name $({s}), and only a store or a provisioning profile says which team signs", .{name});
+            }
             rest = after[end + 1 ..];
         }
         return null;

@@ -1,5 +1,5 @@
 const std = @import("std");
-const log = std.log.scoped(.zigbuildx_ipa);
+const log = std.log.scoped(.zigbuildx_ipa_run);
 const builtin = @import("builtin");
 const zigbuildx = @import("../module.zig");
 const mod = @import("module.zig");
@@ -113,7 +113,9 @@ pub const IpaRun = struct {
     pub fn commandWith(process_init: std.process.Init, args: []const [:0]const u8, signer: ?mod.IpaSigner) !void {
         const allocator = process_init.arena.allocator();
         const io = process_init.io;
-        if (builtin.os.tag != .macos) return Self.fail("an .ipa is built on a Mac with Xcode", .{});
+        if (builtin.os.tag != .macos) {
+            return Self.fail("an .ipa is built on a Mac with Xcode", .{});
+        }
         const request = Self.parse(allocator, args) catch |err| switch (err) {
             error.InvalidArguments => {
                 log.err("{s}", .{Self.usage});
@@ -132,9 +134,15 @@ pub const IpaRun = struct {
     /// - `signing`: The signer; null in the plain tool, which refuses to sign.
     /// - Returns: `error.IpaFailed` with the reason logged, `error.ToolFailed` from Apple's tools; IO errors.
     fn build(allocator: std.mem.Allocator, io: std.Io, request: IpaRequest, signing: ?mod.IpaSigner) !void {
-        if (request.sign and signing == null) return Self.fail("this tool was built without zigcodesign, so it cannot sign", .{});
+        if (request.sign and signing == null) {
+            return Self.fail("this tool was built without zigcodesign, so it cannot sign", .{});
+        }
         // Before anything is built: an upload asked for and refused late would have cost a signature.
-        if (request.sign or request.upload) if (Self.signingProblem(request)) |message| return Self.fail("{s}", .{message});
+        if (request.sign or request.upload) {
+            if (Self.signingProblem(request)) |message| {
+                return Self.fail("{s}", .{message});
+            }
+        }
         const cwd = std.Io.Dir.cwd();
         const platform = request.platform.?;
         const app = try std.Io.Dir.path.join(allocator, &.{ request.out, try allocator.print("{s}.app", .{request.name}) });
@@ -154,11 +162,19 @@ pub const IpaRun = struct {
         const toolchain = try Self.readToolchain(allocator, io, platform);
         const plist = try std.Io.Dir.path.join(allocator, &.{ app, "Info.plist" });
         try cwd.writeFile(io, .{ .sub_path = plist, .data = try Self.plistText(allocator, request, toolchain, extra) });
-        if (request.assets.len != 0) try Self.compileAssets(allocator, io, request, app, plist, work);
-        if (request.sign) try Self.sign(allocator, io, request, app, work, signing.?);
-        if (!request.ipa) return;
+        if (request.assets.len != 0) {
+            try Self.compileAssets(allocator, io, request, app, plist, work);
+        }
+        if (request.sign) {
+            try Self.sign(allocator, io, request, app, work, signing.?);
+        }
+        if (!request.ipa) {
+            return;
+        }
         const ipa = try Self.pack(allocator, io, request, app, work);
-        if (request.upload) try signing.?.upload(signing.?.context, ipa, platform);
+        if (request.upload) {
+            try signing.?.upload(signing.?.context, ipa, platform);
+        }
     }
 
     /// Reads the command line.
@@ -167,7 +183,9 @@ pub const IpaRun = struct {
     /// - `args`: The command line after the program's path.
     /// - Returns: The request; `error.InvalidArguments` when an argument is unknown or a required one missing; allocation errors.
     fn parse(allocator: std.mem.Allocator, args: []const [:0]const u8) !IpaRequest {
-        if (args.len < 2) return error.InvalidArguments;
+        if (args.len < 2) {
+            return error.InvalidArguments;
+        }
         var request: IpaRequest = .{ .out = args[1] };
         for (args[2..]) |arg| {
             if (std.mem.eql(u8, arg, "--ipa")) {
@@ -198,7 +216,9 @@ pub const IpaRun = struct {
                 slot.* = value;
             }
         }
-        if (request.name.len == 0 or request.identifier.len == 0 or request.version.len == 0 or request.build.len == 0 or request.platform == null or request.min.len == 0 or request.exe.len == 0) return error.InvalidArguments;
+        if (request.name.len == 0 or request.identifier.len == 0 or request.version.len == 0 or request.build.len == 0 or request.platform == null or request.min.len == 0 or request.exe.len == 0) {
+            return error.InvalidArguments;
+        }
         return request;
     }
 
@@ -208,20 +228,48 @@ pub const IpaRun = struct {
     /// - `key`: The option, `--name` and the like.
     /// - Returns: The field, or null for an unknown option.
     fn field(request: *IpaRequest, key: []const u8) ?*[]const u8 {
-        if (std.mem.eql(u8, key, "--name")) return &request.name;
-        if (std.mem.eql(u8, key, "--identifier")) return &request.identifier;
-        if (std.mem.eql(u8, key, "--version")) return &request.version;
-        if (std.mem.eql(u8, key, "--build")) return &request.build;
-        if (std.mem.eql(u8, key, "--min")) return &request.min;
-        if (std.mem.eql(u8, key, "--exe")) return &request.exe;
-        if (std.mem.eql(u8, key, "--plist-extra")) return &request.plist_extra;
-        if (std.mem.eql(u8, key, "--assets")) return &request.assets;
-        if (std.mem.eql(u8, key, "--app-icon")) return &request.app_icon;
-        if (std.mem.eql(u8, key, "--certificate")) return &request.certificate;
-        if (std.mem.eql(u8, key, "--key")) return &request.key;
-        if (std.mem.eql(u8, key, "--profile")) return &request.profile;
-        if (std.mem.eql(u8, key, "--entitlements")) return &request.entitlements;
-        if (std.mem.eql(u8, key, "--store")) return &request.store;
+        if (std.mem.eql(u8, key, "--name")) {
+            return &request.name;
+        }
+        if (std.mem.eql(u8, key, "--identifier")) {
+            return &request.identifier;
+        }
+        if (std.mem.eql(u8, key, "--version")) {
+            return &request.version;
+        }
+        if (std.mem.eql(u8, key, "--build")) {
+            return &request.build;
+        }
+        if (std.mem.eql(u8, key, "--min")) {
+            return &request.min;
+        }
+        if (std.mem.eql(u8, key, "--exe")) {
+            return &request.exe;
+        }
+        if (std.mem.eql(u8, key, "--plist-extra")) {
+            return &request.plist_extra;
+        }
+        if (std.mem.eql(u8, key, "--assets")) {
+            return &request.assets;
+        }
+        if (std.mem.eql(u8, key, "--app-icon")) {
+            return &request.app_icon;
+        }
+        if (std.mem.eql(u8, key, "--certificate")) {
+            return &request.certificate;
+        }
+        if (std.mem.eql(u8, key, "--key")) {
+            return &request.key;
+        }
+        if (std.mem.eql(u8, key, "--profile")) {
+            return &request.profile;
+        }
+        if (std.mem.eql(u8, key, "--entitlements")) {
+            return &request.entitlements;
+        }
+        if (std.mem.eql(u8, key, "--store")) {
+            return &request.store;
+        }
         return null;
     }
 
@@ -235,7 +283,7 @@ pub const IpaRun = struct {
         const sdk = platform.sdkName();
         const xcode_text = try zigbuildx.core.Process.output(allocator, io, &.{ xcrun, "xcodebuild", "-version" });
         const xcode = Self.xcodeVersions(allocator, xcode_text) catch return Self.fail("xcodebuild -version did not read: {s}", .{xcode_text});
-        return .{
+        return IpaToolchain{
             .sdk_version = try zigbuildx.core.Process.output(allocator, io, &.{ xcrun, "--sdk", sdk, "--show-sdk-version" }),
             .sdk_build = try zigbuildx.core.Process.output(allocator, io, &.{ xcrun, "--sdk", sdk, "--show-sdk-build-version" }),
             .xcode = xcode[0],
@@ -255,12 +303,16 @@ pub const IpaRun = struct {
         const second = lines.next() orelse return error.InvalidXcodeVersion;
         const version_prefix = "Xcode ";
         const build_prefix = "Build version ";
-        if (!std.mem.startsWith(u8, first, version_prefix) or !std.mem.startsWith(u8, second, build_prefix)) return error.InvalidXcodeVersion;
+        if (!std.mem.startsWith(u8, first, version_prefix) or !std.mem.startsWith(u8, second, build_prefix)) {
+            return error.InvalidXcodeVersion;
+        }
         var numbers = std.mem.splitScalar(u8, std.mem.trim(u8, first[version_prefix.len..], " "), '.');
         var parts = [3]u32{ 0, 0, 0 };
         var count: usize = 0;
         while (numbers.next()) |number| : (count += 1) {
-            if (count == parts.len) return error.InvalidXcodeVersion;
+            if (count == parts.len) {
+                return error.InvalidXcodeVersion;
+            }
             parts[count] = std.fmt.parseInt(u32, number, 10) catch return error.InvalidXcodeVersion;
         }
         // Xcode's own form: major, then one digit each for minor and patch (`16.4` gives `1640`).
@@ -342,8 +394,12 @@ pub const IpaRun = struct {
         const partial = try std.Io.Dir.path.join(allocator, &.{ work, "assets.plist" });
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(allocator, &.{ xcrun, "actool", request.assets, "--compile", app, "--platform", platform.sdkName(), "--minimum-deployment-target", request.min, "--output-partial-info-plist", partial, "--errors", "--warnings" });
-        if (request.app_icon.len != 0) try argv.appendSlice(allocator, &.{ "--app-icon", request.app_icon });
-        for (platform.assetDevices()) |device| try argv.appendSlice(allocator, &.{ "--target-device", device });
+        if (request.app_icon.len != 0) {
+            try argv.appendSlice(allocator, &.{ "--app-icon", request.app_icon });
+        }
+        for (platform.assetDevices()) |device| {
+            try argv.appendSlice(allocator, &.{ "--target-device", device });
+        }
         try zigbuildx.core.Process.run(allocator, io, argv.items);
         try zigbuildx.core.Process.run(allocator, io, &.{ plist_buddy, "-c", try allocator.print("Merge {s}", .{try Self.plistBuddyEscaped(allocator, partial)}), plist });
     }
@@ -365,7 +421,9 @@ pub const IpaRun = struct {
             try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = decoded, .data = try zigbuildx.core.Process.output(allocator, io, &.{ security, "cms", "-D", "-i", request.profile }) });
             const app_id = try zigbuildx.core.Process.output(allocator, io, &.{ plist_buddy, "-c", "Print :Entitlements:application-identifier", decoded });
             team = try zigbuildx.core.Process.output(allocator, io, &.{ plist_buddy, "-c", "Print :TeamIdentifier:0", decoded });
-            if (!Self.profileCovers(app_id, team, request.identifier)) return Self.fail("{s}: the profile is for {s}, not {s}.{s}", .{ request.profile, app_id, team, request.identifier });
+            if (!Self.profileCovers(app_id, team, request.identifier)) {
+                return Self.fail("{s}: the profile is for {s}, not {s}.{s}", .{ request.profile, app_id, team, request.identifier });
+            }
             try zigbuildx.core.Process.run(allocator, io, &.{ ditto, request.profile, try std.Io.Dir.path.join(allocator, &.{ app, "embedded.mobileprovision" }) });
             if (entitlements.len == 0) {
                 entitlements = try std.Io.Dir.path.join(allocator, &.{ work, "entitlements.plist" });
@@ -417,17 +475,37 @@ pub const IpaRun = struct {
     /// - `request`: The app.
     /// - Returns: The message, or null when the options agree.
     fn signingProblem(request: IpaRequest) ?[]const u8 {
-        if ((request.certificate.len == 0) != (request.key.len == 0)) return "an identity needs both --certificate and --key";
+        if ((request.certificate.len == 0) != (request.key.len == 0)) {
+            return "an identity needs both --certificate and --key";
+        }
         const identified = request.certificate.len != 0 or request.store.len != 0;
-        if (identified and request.platform.?.isSimulator()) return "a Simulator build is signed ad hoc, never with an identity";
-        if (request.profile.len != 0 and !identified) return "--profile needs the identity it was made for, --certificate and --key";
-        if (request.development and request.store.len == 0) return "--development names the store's development identity, so it needs --store";
-        if (request.ipa and !identified) return "--ipa packs an app signed with an identity, never one signed ad hoc";
-        if (request.upload and (!request.sign or !request.ipa or request.store.len == 0)) return "--upload needs --sign, --ipa and --store, whose App Store Connect key it uploads with";
-        if (request.upload and request.development) return "--upload takes an app signed for the App Store, never --development";
-        if (request.store.len == 0) return null;
-        if (request.certificate.len != 0 or request.key.len != 0 or request.profile.len != 0) return "--store takes no --certificate, --key or --profile; they are read from it";
-        if (request.entitlements.len == 0) return "--store needs --entitlements; the profile's are never signed in from the store";
+        if (identified and request.platform.?.isSimulator()) {
+            return "a Simulator build is signed ad hoc, never with an identity";
+        }
+        if (request.profile.len != 0 and !identified) {
+            return "--profile needs the identity it was made for, --certificate and --key";
+        }
+        if (request.development and request.store.len == 0) {
+            return "--development names the store's development identity, so it needs --store";
+        }
+        if (request.ipa and !identified) {
+            return "--ipa packs an app signed with an identity, never one signed ad hoc";
+        }
+        if (request.upload and (!request.sign or !request.ipa or request.store.len == 0)) {
+            return "--upload needs --sign, --ipa and --store, whose App Store Connect key it uploads with";
+        }
+        if (request.upload and request.development) {
+            return "--upload takes an app signed for the App Store, never --development";
+        }
+        if (request.store.len == 0) {
+            return null;
+        }
+        if (request.certificate.len != 0 or request.key.len != 0 or request.profile.len != 0) {
+            return "--store takes no --certificate, --key or --profile; they are read from it";
+        }
+        if (request.entitlements.len == 0) {
+            return "--store needs --entitlements; the profile's are never signed in from the store";
+        }
         return null;
     }
 
@@ -438,9 +516,13 @@ pub const IpaRun = struct {
     /// - `identifier`: The app's bundle identifier.
     /// - Returns: `true` when the profile signs this app.
     fn profileCovers(app_id: []const u8, team: []const u8, identifier: []const u8) bool {
-        if (!std.mem.startsWith(u8, app_id, team) or app_id.len <= team.len or app_id[team.len] != '.') return false;
+        if (!std.mem.startsWith(u8, app_id, team) or app_id.len <= team.len or app_id[team.len] != '.') {
+            return false;
+        }
         const pattern = app_id[team.len + 1 ..];
-        if (std.mem.endsWith(u8, pattern, "*")) return std.mem.startsWith(u8, identifier, pattern[0 .. pattern.len - 1]);
+        if (std.mem.endsWith(u8, pattern, "*")) {
+            return std.mem.startsWith(u8, identifier, pattern[0 .. pattern.len - 1]);
+        }
         return std.mem.eql(u8, pattern, identifier);
     }
 
@@ -454,7 +536,9 @@ pub const IpaRun = struct {
     /// - `identifier`: The app's bundle identifier.
     /// - Returns: The entitlements; allocation errors.
     fn boundEntitlements(allocator: std.mem.Allocator, xml: []const u8, app_id: []const u8, team: []const u8, identifier: []const u8) ![]const u8 {
-        if (!std.mem.endsWith(u8, app_id, "*")) return xml;
+        if (!std.mem.endsWith(u8, app_id, "*")) {
+            return xml;
+        }
         const wildcard = try allocator.print("<string>{s}</string>", .{try zigbuildx.platform.App.xmlEscaped(allocator, app_id)});
         const bound = try allocator.print("<string>{s}.{s}</string>", .{ try zigbuildx.platform.App.xmlEscaped(allocator, team), try zigbuildx.platform.App.xmlEscaped(allocator, identifier) });
         return std.mem.replaceOwned(u8, allocator, xml, wildcard, bound);
@@ -469,7 +553,9 @@ pub const IpaRun = struct {
         var escaped: std.ArrayList(u8) = .empty;
         errdefer escaped.deinit(allocator);
         for (path) |c| {
-            if (std.mem.findScalar(u8, " \t\"'\\", c) != null) try escaped.append(allocator, '\\');
+            if (std.mem.findScalar(u8, " \t\"'\\", c) != null) {
+                try escaped.append(allocator, '\\');
+            }
             try escaped.append(allocator, c);
         }
         return escaped.toOwnedSlice(allocator);
@@ -497,7 +583,13 @@ const TestToolchain = struct {
     ///
     /// - Returns: The versions.
     fn init() IpaToolchain {
-        return .{ .sdk_version = "26.2", .sdk_build = "23K50", .xcode = "2700", .xcode_build = "27A5218d", .machine_build = "25C56" };
+        return IpaToolchain{
+            .sdk_version = "26.2",
+            .sdk_build = "23K50",
+            .xcode = "2700",
+            .xcode_build = "27A5218d",
+            .machine_build = "25C56",
+        };
     }
 };
 
@@ -570,7 +662,16 @@ test "plistText writes Xcode's keys, the platform's, and the extra lines inside 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const request: IpaRequest = .{ .out = "out", .name = "Hi & Bye", .identifier = "com.example.hello", .version = "1.2.0", .build = "202612031200", .platform = .appletvos, .min = "26.0", .exe = "x" };
+    const request: IpaRequest = .{
+        .out = "out",
+        .name = "Hi & Bye",
+        .identifier = "com.example.hello",
+        .version = "1.2.0",
+        .build = "202612031200",
+        .platform = .appletvos,
+        .min = "26.0",
+        .exe = "x",
+    };
     const text = try IpaRun.plistText(allocator, request, TestToolchain.init(), "    <key>NSAppTransportSecurity</key><dict/>");
     for ([_][]const u8{
         "<key>CFBundleExecutable</key><string>Hi &amp; Bye</string>",
@@ -580,7 +681,9 @@ test "plistText writes Xcode's keys, the platform's, and the extra lines inside 
         "<key>DTXcode</key><string>2700</string>",
         "<key>MinimumOSVersion</key><string>26.0</string>",
         "<key>UIDeviceFamily</key><array><integer>3</integer></array>",
-    }) |line| try std.testing.expect(std.mem.find(u8, text, line) != null);
+    }) |line| {
+        try std.testing.expect(std.mem.find(u8, text, line) != null);
+    }
     try std.testing.expect(std.mem.endsWith(u8, text, "    <key>NSAppTransportSecurity</key><dict/>\n</dict>\n</plist>\n"));
 }
 
@@ -593,7 +696,9 @@ test "profileCovers matches the app's identifier, or a wildcard, for the profile
 }
 
 test "build lays out an unsigned bundle with its Info.plist and files" {
-    if (builtin.os.tag != .macos) return error.SkipZigTest;
+    if (builtin.os.tag != .macos) {
+        return error.SkipZigTest;
+    }
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -601,7 +706,9 @@ test "build lays out an unsigned bundle with its Info.plist and files" {
     // Needs Xcode's tvOS SDK; a Mac without it skips.
     // Spawned directly: a failure through `Process` logs an error, which fails the test.
     const sdk = std.process.run(allocator, io, .{ .argv = &.{ IpaRun.xcrun, "--sdk", "appletvsimulator", "--show-sdk-version" } }) catch return error.SkipZigTest;
-    if (sdk.term != .exited or sdk.term.exited != 0) return error.SkipZigTest;
+    if (sdk.term != .exited or sdk.term.exited != 0) {
+        return error.SkipZigTest;
+    }
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);

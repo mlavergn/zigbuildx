@@ -41,10 +41,14 @@ pub const Deps = struct {
     pub fn cloneMissing(b: *std.Build, comptime zon: anytype) if (Self.allPresent(zon) and Self.siblingsPresent(zon)) void else noreturn {
         const present = comptime Self.allPresent(zon) and Self.siblingsPresent(zon);
         // In a dependency's build() the root's has already run.
-        if (present and !b.isRoot()) return;
+        if (present and !b.isRoot()) {
+            return;
+        }
         if (Self.ranBefore(b)) {
             // A second `cloneMissing` has nothing left to do; one after `sync` is a mix-up.
-            if (present and !b.top_level_steps.contains(Self.deps_step)) return;
+            if (present and !b.top_level_steps.contains(Self.deps_step)) {
+                return;
+            }
             Self.failMixed();
         }
         const root = Self.rootPath(b) catch |err| {
@@ -73,7 +77,9 @@ pub const Deps = struct {
         const mode = Self.modeOf(b);
         // A distribution build uses staged packages: Zig never fetches a sibling, and nothing at `../` is read.
         // On the re-run no sibling is left, and what follows handles `.path`s inside the consumer.
-        if (mode == .dist) Self.stageSiblings(b, root);
+        if (mode == .dist) {
+            Self.stageSiblings(b, root);
+        }
         var run = mod.Sync.init(b.allocator, b.graph.io, root);
         run.mode = mode;
         // With everything present this queues the siblings, for the update, fills in
@@ -112,13 +118,17 @@ pub const Deps = struct {
         const present = comptime Self.allPresent(zon) and Self.worktreesPresent(zon) and Self.siblingsPresent(zon);
         // In a dependency's build() the root's sync has already run.
         if (!b.isRoot()) {
-            if (present) return;
+            if (present) {
+                return;
+            }
             log.err("a worktree dependency is missing; the root package's build() must call Deps.sync first", .{});
             std.process.exit(1);
         }
         if (Self.ranBefore(b)) {
             // A second `sync` has nothing left to do; one after `cloneMissing`, which cloned `deps/` paths as plain checkouts, cannot make worktrees of them.
-            if (present and b.top_level_steps.contains(Self.deps_step)) return;
+            if (present and b.top_level_steps.contains(Self.deps_step)) {
+                return;
+            }
             Self.failMixed();
         }
         const io = b.graph.io;
@@ -145,7 +155,9 @@ pub const Deps = struct {
         }
         // Zig 0.17 skips build() when nothing it tracks changed, and a worktree deleted by hand or a
         // stamp left behind is nothing it tracks: poison the configure cache while worktrees exist.
-        if (run.worktrees.items.len > 0 or run.orphans.items.len > 0) b.graph.poisonCache();
+        if (run.worktrees.items.len > 0 or run.orphans.items.len > 0) {
+            b.graph.poisonCache();
+        }
         Self.applyUpdate(&run, true);
         const list = b.addRunArtifact(mod.ToolArtifact.add(b));
         list.setName(Self.deps_step);
@@ -188,7 +200,9 @@ pub const Deps = struct {
             return error.DepsFailed;
         };
         const entry = for (manifest.entries) |entry| {
-            if (std.mem.eql(u8, entry.name, name)) break entry;
+            if (std.mem.eql(u8, entry.name, name)) {
+                break entry;
+            }
         } else {
             log.err("{s} has no dependency named {s}", .{ manifest_path, name });
             return error.DepsFailed;
@@ -203,7 +217,8 @@ pub const Deps = struct {
         };
         const current = mod.ReleasePin.ref(url);
         // The URL keeps its form: `?ref=<ref>#<commit>` from `zig fetch --save`, or `#<ref>` from `--save-exact`.
-        const save = try allocator.print("{s}={s}", .{ if (std.mem.find(u8, url, "?ref=") == null) "--save-exact" else "--save", name });
+        const save_option = if (std.mem.find(u8, url, "?ref=") == null) "--save-exact" else "--save";
+        const save = try allocator.print("{s}={s}", .{ save_option, name });
         // Every tag, so one that is no release (`v5.2.0-rc1`, `nightly`) is told from a branch.
         const listing = zigbuildx.core.Git.remoteTags(allocator, io, root, repository) catch {
             log.err("cannot list the tags of {s}", .{repository});
@@ -213,7 +228,8 @@ pub const Deps = struct {
             // A branch is followed, never swapped for a tag: refresh its commit and hash.
             const target = if (current.len == 0) try allocator.print("git+{s}", .{repository}) else try allocator.print("git+{s}#{s}", .{ repository, current });
             try Self.zigFetch(io, args[3], root, save, target);
-            log.info("refreshed {s} on {s}; the next zig build uses it", .{ name, if (current.len == 0) "its default branch" else current });
+            const followed = if (current.len == 0) "its default branch" else current;
+            log.info("refreshed {s} on {s}; the next zig build uses it", .{ name, followed });
             return;
         }
         const release = mod.ReleasePin.newestRelease(listing) orelse {
@@ -227,17 +243,22 @@ pub const Deps = struct {
                 return;
             }
             // The tag now names another commit (history rewritten), or the URL names none.
-            if (pinned_commit.len > 0) log.info("{s} moved from {s} to {s}; re-pinning", .{ release.tag, mod.Sync.short(pinned_commit), mod.Sync.short(release.commit) });
-        } else if (mod.ReleasePin.tagVersion(current)) |pinned| if (pinned.order(release.version) == .gt) {
-            // A pin ahead of every release (a pre-release, or a release not tagged yet) is never moved back.
-            log.warn("{s} is pinned to {s}, newer than {s}, the newest release tag; left as it is", .{ name, current, release.tag });
-            return;
-        };
+            if (pinned_commit.len > 0) {
+                log.info("{s} moved from {s} to {s}; re-pinning", .{ release.tag, mod.Sync.short(pinned_commit), mod.Sync.short(release.commit) });
+            }
+        } else if (mod.ReleasePin.tagVersion(current)) |pinned| {
+            if (pinned.order(release.version) == .gt) {
+                // A pin ahead of every release (a pre-release, or a release not tagged yet) is never moved back.
+                log.warn("{s} is pinned to {s}, newer than {s}, the newest release tag; left as it is", .{ name, current, release.tag });
+                return;
+            }
+        }
         try Self.zigFetch(io, args[3], root, save, try allocator.print("git+{s}#{s}", .{ repository, release.tag }));
         if (std.mem.eql(u8, current, release.tag)) {
             log.info("pinned {s} to {s} at {s}; the next zig build uses it", .{ name, release.tag, mod.Sync.short(release.commit) });
         } else {
-            log.info("pinned {s} to {s} (was {s}); the next zig build uses it", .{ name, release.tag, if (current.len == 0) "unpinned" else current });
+            const previous = if (current.len == 0) "unpinned" else current;
+            log.info("pinned {s} to {s} (was {s}); the next zig build uses it", .{ name, release.tag, previous });
         }
     }
 
@@ -258,10 +279,14 @@ pub const Deps = struct {
         var run = mod.Sync.init(allocator, io, root);
         // In the steady state this reads stamps and runs no `git`.
         run.run() catch |err| {
-            if (err == error.DepsFailed) log.err("{s}", .{run.problem});
+            if (err == error.DepsFailed) {
+                log.err("{s}", .{run.problem});
+            }
             return err;
         };
-        if (run.changed) log.info("dependencies changed; re-run zig build", .{});
+        if (run.changed) {
+            log.info("dependencies changed; re-run zig build", .{});
+        }
         var buffer: [1024]u8 = undefined;
         var stdout = std.Io.File.stdout().writer(io, &buffer);
         try run.status(&stdout.interface);
@@ -295,7 +320,9 @@ pub const Deps = struct {
     /// - Returns: `true` when none is missing.
     pub fn allPresent(comptime zon: anytype) bool {
         inline for (@typeInfo(@TypeOf(zon.dependencies)).@"struct".field_names) |field_name| {
-            if (Self.isCloneable(zon, field_name) and !Self.isPresent(field_name)) return false;
+            if (Self.isCloneable(zon, field_name) and !Self.isPresent(field_name)) {
+                return false;
+            }
         }
         return true;
     }
@@ -308,7 +335,9 @@ pub const Deps = struct {
     pub fn isPresent(comptime name: []const u8) bool {
         // The runner's generated table answers for the root package only.
         const root = @import("root");
-        if (!@hasDecl(root, "dependencies")) return true;
+        if (!@hasDecl(root, "dependencies")) {
+            return true;
+        }
         const found = comptime mod.PackageTable.findDependency(root.dependencies.root_deps, name);
         const key = found orelse return true;
         return @hasDecl(@field(root.dependencies.packages, key), "build_zig");
@@ -346,7 +375,9 @@ pub const Deps = struct {
         var child = try std.process.spawn(io, .{ .argv = &.{ zig, "fetch", save, target }, .cwd = .{ .path = root } });
         const term = try child.wait(io);
         switch (term) {
-            .exited => |code| if (code == 0) return,
+            .exited => |code| if (code == 0) {
+                return;
+            },
             else => {},
         }
         log.err("zig fetch {s} failed [{any}]", .{ target, term });
@@ -483,15 +514,17 @@ pub const Deps = struct {
             log.err("cannot update dependencies [{any}]", .{err});
             std.process.exit(1);
         } else .{};
-        if (updated.failed > 0) switch (run.mode) {
-            // Every build updates, so a skip or an offline fetch only warns: it must not stop the build.
-            .develop => log.warn("{d} worktree dependencies were not updated; see the warnings above", .{updated.failed}),
-            // A distribution build builds what the manifests declare or nothing, as for siblings.
-            .dist => {
-                log.err("{d} worktree dependencies could not be brought to their branch tips; see the warnings above, or build without -Ddist", .{updated.failed});
-                std.process.exit(1);
-            },
-        };
+        if (updated.failed > 0) {
+            switch (run.mode) {
+                // Every build updates, so a skip or an offline fetch only warns: it must not stop the build.
+                .develop => log.warn("{d} worktree dependencies were not updated; see the warnings above", .{updated.failed}),
+                // A distribution build builds what the manifests declare or nothing, as for siblings.
+                .dist => {
+                    log.err("{d} worktree dependencies could not be brought to their branch tips; see the warnings above, or build without -Ddist", .{updated.failed});
+                    std.process.exit(1);
+                },
+            }
+        }
         if (moved or updated.moved > 0) {
             log.info("dependencies updated; re-run zig build", .{});
             std.process.exit(1);
@@ -505,7 +538,9 @@ pub const Deps = struct {
     /// - Returns: `.dist` or `.develop`.
     fn modeOf(b: *std.Build) mod.Mode {
         const dist = b.option(bool, Self.dist_option, "Build each sibling at the ref its manifest declares: cloneMissing stages them into Zig's package store, sync moves them at ../") orelse false;
-        if (!dist) return .develop;
+        if (!dist) {
+            return .develop;
+        }
         // Zig does not track the remotes, so a cached configure would skip the check.
         b.graph.poisonCache();
         return .dist;
@@ -555,7 +590,9 @@ pub const Deps = struct {
             const dep = @field(zon.dependencies, field_name);
             const Dep = @TypeOf(dep);
             // The runner keys a `.path` package by its `.path` as the manifest writes it: compare as written.
-            if (@hasField(Dep, "archive") and @hasField(Dep, "path") and std.mem.eql(u8, dep.path, path)) return true;
+            if (@hasField(Dep, "archive") and @hasField(Dep, "path") and std.mem.eql(u8, dep.path, path)) {
+                return true;
+            }
         }
         return false;
     }
@@ -574,13 +611,17 @@ pub const Deps = struct {
     /// - Returns: Its path from the root, or `null` when none is missing or the root is not a build runner.
     fn missingWorktree(comptime zon: anytype) ?[]const u8 {
         const root = @import("root");
-        if (!@hasDecl(root, "dependencies")) return null;
+        if (!@hasDecl(root, "dependencies")) {
+            return null;
+        }
         const decl_names = @typeInfo(root.dependencies.packages).@"struct".decl_names;
         // The default quota of 1000 runs out at a few dozen packages.
         @setEvalBranchQuota(1000 + decl_names.len * mod.PackageTable.branches_per_package);
         // A `.path` package is keyed by its path from the root: a worktree is any key under `deps/`, transitive ones included.
         for (decl_names) |decl_name| {
-            if (Self.isUnderDeps(decl_name) and !@hasDecl(@field(root.dependencies.packages, decl_name), "build_zig") and !Self.isRootArchive(zon, decl_name)) return decl_name;
+            if (Self.isUnderDeps(decl_name) and !@hasDecl(@field(root.dependencies.packages, decl_name), "build_zig") and !Self.isRootArchive(zon, decl_name)) {
+                return decl_name;
+            }
         }
         return null;
     }
@@ -599,22 +640,32 @@ pub const Deps = struct {
     /// - Returns: Its path from the root, or `null` when none is missing or the root is not a build runner.
     fn missingSibling(comptime zon: anytype) ?[]const u8 {
         const root = @import("root");
-        if (!@hasDecl(root, "dependencies")) return null;
+        if (!@hasDecl(root, "dependencies")) {
+            return null;
+        }
         const decl_names = @typeInfo(root.dependencies.packages).@"struct".decl_names;
         // The default quota of 1000 runs out at a dozen hashed packages, each compared along its whole key.
         @setEvalBranchQuota(1000 + decl_names.len * mod.PackageTable.branches_per_package);
         for (decl_names) |decl_name| {
             const package = @field(root.dependencies.packages, decl_name);
             // A present package, the usual case, is settled without comparing any paths.
-            if (@hasDecl(package, "build_zig") or Self.isUnderDeps(decl_name)) continue;
+            if (@hasDecl(package, "build_zig") or Self.isUnderDeps(decl_name)) {
+                continue;
+            }
             // A lazy dependency not fetched yet has no `build_root` at all: it is fetched when a build asks
             // for it, not missing. Checked before `build_root` is read, which would not compile.
-            if (mod.PackageTable.isUnfetched(package)) continue;
+            if (mod.PackageTable.isUnfetched(package)) {
+                continue;
+            }
             // A fetched package is keyed by its hash and lives in `zig-pkg/` or a cache, so it is not
             // mistaken for a missing sibling.
-            if (mod.PackageTable.isFetched(package.build_root, decl_name)) continue;
+            if (mod.PackageTable.isFetched(package.build_root, decl_name)) {
+                continue;
+            }
             // The root's own archives are unpacked in the same build; a sibling's is unknown at comptime and costs a re-run.
-            if (!Self.isRootArchive(zon, decl_name)) return decl_name;
+            if (!Self.isRootArchive(zon, decl_name)) {
+                return decl_name;
+            }
         }
         return null;
     }
@@ -631,6 +682,7 @@ pub const Deps = struct {
 // -----------------------------------------------------------------------------
 // Unit Tests
 
+/// A manifest with one dependency of each kind.
 const test_zon = .{
     .dependencies = .{
         .sibling = .{ .path = "../sibling", .clone = "git@example.com:sibling.git" },

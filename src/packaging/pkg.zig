@@ -46,15 +46,28 @@ pub const Pkg = struct {
     /// - `options`: The programs, the package and the identities.
     /// - Returns: The signed package, `<name>-<version>.pkg`; the step fails while the options have a problem.
     pub fn add(b: *std.Build, options: PkgOptions) std.Build.LazyPath {
-        const run = mod.DeveloperId.addRun(b, Self.command_name, .{ .programs = options.programs, .store = options.store, .team = options.team, .certificate = options.certificate, .key = options.key });
-        if (Self.problem(b.allocator, options) catch @panic("OOM")) |message| run.step.dependOn(&b.addFail(message).step);
+        const run = mod.DeveloperId.addRun(b, Self.command_name, .{
+            .programs = options.programs,
+            .store = options.store,
+            .team = options.team,
+            .certificate = options.certificate,
+            .key = options.key,
+        });
+        if (Self.problem(b.allocator, options) catch @panic("OOM")) |message| {
+            run.step.dependOn(&b.addFail(message).step);
+        }
         run.setName("pkg");
-        if (options.installer_certificate) |certificate| mod.DeveloperId.addCertificate(b, run, "--installer-certificate=", certificate);
-        if (options.installer_key) |key| run.addArg(b.fmt("--installer-key={s}", .{key}));
+        if (options.installer_certificate) |certificate| {
+            mod.DeveloperId.addCertificate(b, run, "--installer-certificate=", certificate);
+        }
+        if (options.installer_key) |key| {
+            run.addArg(b.fmt("--installer-key={s}", .{key}));
+        }
         run.addArg(b.fmt("--package={s}", .{options.identifier}));
         run.addArg(b.fmt("--version={s}", .{options.version}));
         const name = if (mod.PkgLayout.parse(options.identifier)) |layout| layout.name else "package";
-        const package = run.addOutputFileArg2(b.fmt("{s}-{s}.pkg", .{ name, if (Self.isValidVersion(options.version)) options.version else "0" }), .{ .prefix = "--pkg=" });
+        const version = if (Self.isValidVersion(options.version)) options.version else "0";
+        const package = run.addOutputFileArg2(b.fmt("{s}-{s}.pkg", .{ name, version }), .{ .prefix = "--pkg=" });
         for (options.programs) |program| {
             mod.DeveloperId.addProgram(b, run, program);
             // Its name in `bin/`: the tool puts its signed copy there.
@@ -69,17 +82,28 @@ pub const Pkg = struct {
     /// - `options`: The programs, the package and the identities.
     /// - Returns: The message, or null when nothing is wrong; allocation errors.
     fn problem(allocator: std.mem.Allocator, options: PkgOptions) !?[]u8 {
-        if (mod.PkgLayout.parse(options.identifier) == null) return try allocator.print("pkg: identifier \"{s}\" must be three parts of letters, digits and '-' (com.example.tool)", .{options.identifier});
-        if (!Self.isValidVersion(options.version)) return try allocator.print("pkg: version \"{s}\" must be letters, digits, '.', '-' and '+', starting with a digit", .{options.version});
+        if (mod.PkgLayout.parse(options.identifier) == null) {
+            return try allocator.print("pkg: identifier \"{s}\" must be three parts of letters, digits and '-' (com.example.tool)", .{options.identifier});
+        }
+        if (!Self.isValidVersion(options.version)) {
+            return try allocator.print("pkg: version \"{s}\" must be letters, digits, '.', '-' and '+', starting with a digit", .{options.version});
+        }
         for (options.programs) |program| {
-            if (!zigbuildx.platform.App.isValidName(program.exe.name)) return try allocator.print("pkg: \"{s}\" cannot name a program", .{program.exe.name});
+            if (!zigbuildx.platform.App.isValidName(program.exe.name)) {
+                return try allocator.print("pkg: \"{s}\" cannot name a program", .{program.exe.name});
+            }
         }
         for ([_]?[]const u8{ options.installer_certificate, options.installer_key }, [_][]const u8{ "installer_certificate", "installer_key" }) |value, name| {
-            if (value) |text| if (text.len == 0) return try allocator.print("pkg: {s} is empty; leave it null for none", .{name});
+            if (value) |text| {
+                if (text.len == 0) {
+                    return try allocator.print("pkg: {s} is empty; leave it null for none", .{name});
+                }
+            }
         }
         const from_files = options.certificate != null;
         if (from_files != (options.installer_certificate != null) or from_files != (options.installer_key != null)) {
-            return try allocator.dupe(u8, if (from_files) "pkg: a package signed from files needs installer_certificate and installer_key too" else "pkg: installer_certificate and installer_key go with certificate and key");
+            const message = if (from_files) "pkg: a package signed from files needs installer_certificate and installer_key too" else "pkg: installer_certificate and installer_key go with certificate and key";
+            return try allocator.dupe(u8, message);
         }
         return null;
     }
@@ -89,8 +113,14 @@ pub const Pkg = struct {
     /// - `text`: The text.
     /// - Returns: `true` for letters, digits, `.`, `-` and `+`, starting with a digit.
     fn isValidVersion(text: []const u8) bool {
-        if (text.len == 0 or !std.ascii.isDigit(text[0])) return false;
-        for (text) |byte| if (!std.ascii.isAlphanumeric(byte) and std.mem.findScalar(u8, ".-+", byte) == null) return false;
+        if (text.len == 0 or !std.ascii.isDigit(text[0])) {
+            return false;
+        }
+        for (text) |byte| {
+            if (!std.ascii.isAlphanumeric(byte) and std.mem.findScalar(u8, ".-+", byte) == null) {
+                return false;
+            }
+        }
         return true;
     }
 };
@@ -102,8 +132,22 @@ test "pkg problem names the first bad option" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const stored = PkgOptions{ .programs = &.{}, .identifier = "com.example.tool", .version = "1.2.3", .store = "../secrets/team.zsec", .team = "ABCDE12345" };
-    const filed = PkgOptions{ .programs = &.{}, .identifier = "com.example.tool", .version = "1.2.3-rc1+4", .certificate = "app.cer", .key = "app.pem", .installer_certificate = "installer.cer", .installer_key = "installer.pem" };
+    const stored = PkgOptions{
+        .programs = &.{},
+        .identifier = "com.example.tool",
+        .version = "1.2.3",
+        .store = "../secrets/team.zsec",
+        .team = "ABCDE12345",
+    };
+    const filed = PkgOptions{
+        .programs = &.{},
+        .identifier = "com.example.tool",
+        .version = "1.2.3-rc1+4",
+        .certificate = "app.cer",
+        .key = "app.pem",
+        .installer_certificate = "installer.cer",
+        .installer_key = "installer.pem",
+    };
     try std.testing.expectEqual(null, try Pkg.problem(allocator, stored));
     try std.testing.expectEqual(null, try Pkg.problem(allocator, filed));
     var cases = [_]struct { options: PkgOptions, reason: []const u8 }{
