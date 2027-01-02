@@ -11,8 +11,8 @@ const DeviceInstallRequest = struct {
     platform: zigbuildx.packaging.IpaPlatform,
     /// The device, as `devicectl` takes it; empty for the only one in reach.
     device: []const u8,
-    /// The `.ipa`.
-    ipa: []const u8,
+    /// The `.ipa`, or a watch's `.app`.
+    package: []const u8,
     /// Whether the app is launched once installed.
     launch: bool,
 };
@@ -26,7 +26,7 @@ const DeviceChoice = struct {
     name: []const u8,
 };
 
-/// Installs an `.ipa` on a device, with zigcoredevice's module.
+/// Installs an app on a device, with zigcoredevice's module.
 ///
 /// Compiled into the device tool alone (`src/device_tool.zig`). With no device
 /// named it takes the only one in reach of the app's platform, and never
@@ -34,9 +34,7 @@ const DeviceChoice = struct {
 pub const DeviceInstallRun = struct {
     const Self = @This();
     /// The command line.
-    const usage = "usage: zigbuildx-device install --platform=<iphoneos|appletvos> [--device=<name, UDID or identifier>] --ipa=<file.ipa> [--launch]";
-    /// `zigcoredevice.Device.device_type` for an Apple TV; every other device it lists is an iPhone or iPad.
-    const apple_tv = "appleTV";
+    const usage = "usage: zigbuildx-device install --platform=<iphoneos|appletvos|watchos> [--device=<name, UDID or identifier>] --package=<file.ipa|folder.app> [--launch]";
 
     /// Runs `zigbuildx-device install`.
     ///
@@ -69,7 +67,7 @@ pub const DeviceInstallRun = struct {
         const device = Self.choose(devicectl, request, &diagnostic) catch |err| return try arena.print("cannot install the app: {s}", .{try Self.reason(arena, err, &diagnostic)});
         var service = zigcoredevice.AppService.init(devicectl);
         defer service.deinit();
-        const identifier = service.install(device.identifier, request.ipa, &diagnostic) catch |err| return try arena.print("cannot install the app on {s}: {s}", .{ device.name, try Self.reason(arena, err, &diagnostic) });
+        const identifier = service.install(device.identifier, request.package, &diagnostic) catch |err| return try arena.print("cannot install the app on {s}: {s}", .{ device.name, try Self.reason(arena, err, &diagnostic) });
         log.info("installed {s} on {s}", .{ identifier, device.name });
         if (!request.launch) {
             return null;
@@ -98,7 +96,7 @@ pub const DeviceInstallRun = struct {
         var count: usize = 0;
         for (devices.value) |*device| {
             // A physical one, reachable now; what files need is what an install needs.
-            if (!device.supportsFiles() or std.mem.eql(u8, device.device_type, Self.apple_tv) != (request.platform == .appletvos)) {
+            if (!device.supportsFiles() or !Self.runsApp(device.device_type, request.platform)) {
                 continue;
             }
             found = device;
@@ -117,6 +115,27 @@ pub const DeviceInstallRun = struct {
         const identifier = try allocator.dupe(u8, only.identifier);
         errdefer allocator.free(identifier);
         return DeviceChoice{ .identifier = identifier, .name = try allocator.dupe(u8, only.name) };
+    }
+
+    /// Reports whether a device is one of the app's platform.
+    ///
+    /// - `device_type`: `zigcoredevice.Device.device_type`.
+    /// - `platform`: The app's platform, a device's.
+    /// - Returns: `true` when it runs the app.
+    fn runsApp(device_type: []const u8, platform: zigbuildx.packaging.IpaPlatform) bool {
+        // Each kind by name, so one zigcoredevice comes to list is never taken for an iPhone.
+        const types: []const []const u8 = switch (platform) {
+            .iphoneos => &.{ "iPhone", "iPad" },
+            .appletvos => &.{"appleTV"},
+            .watchos => &.{"appleWatch"},
+            .iphonesimulator, .appletvsimulator, .watchsimulator => &.{},
+        };
+        for (types) |known| {
+            if (std.mem.eql(u8, known, device_type)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// Returns why a call failed, for a person.
@@ -144,11 +163,11 @@ pub const DeviceInstallRun = struct {
     /// Reads the command line.
     ///
     /// - `args`: The command line after the program's path.
-    /// - Returns: The request, borrowing `args`; `error.InvalidArguments` when an argument is unknown, or the platform or the `.ipa` missing.
+    /// - Returns: The request, borrowing `args`; `error.InvalidArguments` when an argument is unknown, or the platform or the app missing.
     fn parse(args: []const [:0]const u8) error{InvalidArguments}!DeviceInstallRequest {
         var platform: ?zigbuildx.packaging.IpaPlatform = null;
         var device: []const u8 = "";
-        var ipa: []const u8 = "";
+        var package: []const u8 = "";
         var launch = false;
         for (args[1..]) |arg| {
             if (std.mem.eql(u8, arg, "--launch")) {
@@ -162,20 +181,20 @@ pub const DeviceInstallRun = struct {
                 platform = std.meta.stringToEnum(zigbuildx.packaging.IpaPlatform, value);
             } else if (std.mem.eql(u8, name, "--device")) {
                 device = value;
-            } else if (std.mem.eql(u8, name, "--ipa")) {
-                ipa = value;
+            } else if (std.mem.eql(u8, name, "--package")) {
+                package = value;
             } else {
                 return error.InvalidArguments;
             }
         }
         const known = platform orelse return error.InvalidArguments;
-        if (known.isSimulator() or known.problem() != null or ipa.len == 0) {
+        if (known.isSimulator() or package.len == 0) {
             return error.InvalidArguments;
         }
         return DeviceInstallRequest{
             .platform = known,
             .device = device,
-            .ipa = ipa,
+            .package = package,
             .launch = launch,
         };
     }
@@ -225,7 +244,7 @@ const TestChoice = struct {
         const request = DeviceInstallRequest{
             .platform = platform,
             .device = device,
-            .ipa = "Hello.ipa",
+            .package = "Hello.ipa",
             .launch = false,
         };
         return DeviceInstallRun.choose(&devicectl, &request, &self.diagnostic);
@@ -249,6 +268,10 @@ const TestInstall = struct {
     arena: std.heap.ArenaAllocator,
     /// The folder of the `.ipa`, which is looked for before `devicectl` runs.
     tmp: std.testing.TmpDir,
+    /// The app's platform.
+    platform: zigbuildx.packaging.IpaPlatform = .iphoneos,
+    /// The app's name in the folder.
+    package: []const u8 = "Hello.ipa",
     /// What `devicectl` was last run with.
     last: []const u8 = "",
     /// How many times it ran.
@@ -285,9 +308,9 @@ const TestInstall = struct {
         var devicectl = zigcoredevice.Devicectl.init(allocator, std.testing.io, .{ .runner = fake.runner(), .unlock_poll_interval = std.Io.Duration.fromMilliseconds(1) });
         defer devicectl.deinit();
         const request = DeviceInstallRequest{
-            .platform = .iphoneos,
+            .platform = self.platform,
             .device = "My iPhone",
-            .ipa = try self.tmp.dir.realPathFileAlloc(std.testing.io, "Hello.ipa", allocator),
+            .package = try self.tmp.dir.realPathFileAlloc(std.testing.io, self.package, allocator),
             .launch = launch,
         };
         const failure = try DeviceInstallRun.run(&devicectl, &request);
@@ -314,6 +337,17 @@ test "run installs the .ipa on the device, and launches nothing unasked" {
     try std.testing.expectEqual(null, try install.run(&.{.{ .stdout = zigcoredevice.fixtures.install_app_v6 }}, false));
     try std.testing.expectEqual(1, install.calls);
     try install.expectLast(&.{ "device install app --device My iPhone", "/Hello.ipa" });
+}
+
+test "run installs a watch's .app on the watch named" {
+    var install = try TestInstall.init();
+    defer install.deinit();
+    install.platform = .watchos;
+    install.package = "Hello.app";
+    try install.tmp.dir.createDirPath(std.testing.io, "Hello.app");
+    try std.testing.expectEqual(null, try install.run(&.{.{ .stdout = zigcoredevice.fixtures.install_app_v6 }}, false));
+    try std.testing.expectEqual(1, install.calls);
+    try install.expectLast(&.{ "device install app --device My iPhone", "/Hello.app" });
 }
 
 test "run launches the app the device says it installed, ending a running copy" {
@@ -371,6 +405,15 @@ test "choose never picks among several devices, and names them" {
     try choice.expectReason("\"Test iPhone WiFi\"");
 }
 
+test "choose takes a watch for a watch's app alone" {
+    var choice = TestChoice.init();
+    defer choice.deinit();
+    const watch = try choice.choose(zigcoredevice.fixtures.list_devices_v6, .watchos, "");
+    try std.testing.expectEqualStrings("Test Watch", watch.name);
+    try std.testing.expectError(error.DeviceNotFound, choice.choose(zigcoredevice.fixtures.list_devices_tv_v6, .watchos, ""));
+    try choice.expectReason("no watchOS device");
+}
+
 test "choose takes the only device of the app's platform, and fails with none" {
     var choice = TestChoice.init();
     defer choice.deinit();
@@ -392,22 +435,25 @@ test "choose takes the only device of the app's platform, and fails with none" {
 }
 
 test "parse reads a device's platform, the .ipa and what is optional" {
-    const request = try DeviceInstallRun.parse(&.{ "install", "--platform=appletvos", "--device=Living = Room", "--ipa=a=b.ipa", "--launch" });
+    const request = try DeviceInstallRun.parse(&.{ "install", "--platform=appletvos", "--device=Living = Room", "--package=a=b.ipa", "--launch" });
     try std.testing.expectEqual(zigbuildx.packaging.IpaPlatform.appletvos, request.platform);
     try std.testing.expectEqualStrings("Living = Room", request.device);
-    try std.testing.expectEqualStrings("a=b.ipa", request.ipa);
+    try std.testing.expectEqualStrings("a=b.ipa", request.package);
     try std.testing.expect(request.launch);
-    try std.testing.expect(!(try DeviceInstallRun.parse(&.{ "install", "--platform=iphoneos", "--device=", "--ipa=a.ipa" })).launch);
+    const watch = try DeviceInstallRun.parse(&.{ "install", "--platform=watchos", "--device=My Watch", "--package=Hello.app" });
+    try std.testing.expectEqual(zigbuildx.packaging.IpaPlatform.watchos, watch.platform);
+    try std.testing.expectEqualStrings("Hello.app", watch.package);
+    try std.testing.expect(!(try DeviceInstallRun.parse(&.{ "install", "--platform=iphoneos", "--device=", "--package=a.ipa" })).launch);
 
     const refused = [_][]const [:0]const u8{
         &.{"install"},
-        &.{ "install", "--ipa=a.ipa" },
+        &.{ "install", "--package=a.ipa" },
         &.{ "install", "--platform=iphoneos" },
-        &.{ "install", "--platform=macosx", "--ipa=a.ipa" },
-        &.{ "install", "--platform=iphonesimulator", "--ipa=a.ipa" },
-        &.{ "install", "--platform=watchos", "--ipa=a.ipa" },
-        &.{ "install", "--platform=iphoneos", "--ipa=a.ipa", "--remove" },
-        &.{ "install", "--platform=iphoneos", "--ipa=a.ipa", "--force=1" },
+        &.{ "install", "--platform=macosx", "--package=a.ipa" },
+        &.{ "install", "--platform=iphonesimulator", "--package=a.ipa" },
+        &.{ "install", "--platform=watchsimulator", "--package=a.app" },
+        &.{ "install", "--platform=iphoneos", "--package=a.ipa", "--remove" },
+        &.{ "install", "--platform=iphoneos", "--package=a.ipa", "--force=1" },
     };
     for (refused) |args| {
         try std.testing.expectError(error.InvalidArguments, DeviceInstallRun.parse(args));

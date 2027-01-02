@@ -50,7 +50,7 @@ pub const TestMacPlace = struct {
     /// - `name`: Its name.
     /// - `platform`: The platform.
     /// - Returns: Build and IO errors.
-    pub fn addProgram(self: *Self, name: []const u8, platform: std.macho.PLATFORM) !void {
+    pub fn addProgram(self: *const Self, name: []const u8, platform: std.macho.PLATFORM) !void {
         var builder = try zigcodesign.macho.MachOBuilder.initAarch64(std.testing.allocator, std.macho.MH_EXECUTE);
         builder.setMachoTarget(.{ .platform = platform, .minimum_os_version = .{ .major = 26, .minor = 0, .patch = 0 }, .sdk_version = .{ .major = 26, .minor = 0, .patch = 0 } });
         const bytes = try builder.writeMacho();

@@ -211,7 +211,7 @@ pub const Stage = struct {
     /// - `commit`: The commit to export.
     /// - `dest`: The export directory; absent.
     /// - Returns: IO, git and tar errors.
-    pub fn exportCommit(self: *Self, checkout: []const u8, commit: []const u8, dest: []const u8) !void {
+    pub fn exportCommit(self: *const Self, checkout: []const u8, commit: []const u8, dest: []const u8) !void {
         const cwd = std.Io.Dir.cwd();
         const tar_path = try self.allocator.print("{s}.tar", .{dest});
         defer cwd.deleteFile(self.io, tar_path) catch |err| log.warn("cannot delete {s} [{any}]", .{ tar_path, err });
@@ -227,6 +227,28 @@ pub const Stage = struct {
         var reader = file.reader(self.io, &buffer);
         // In process, so no host needs `tar` on its PATH.
         try std.tar.extract(self.io, out, &reader.interface, .{});
+    }
+
+    /// Removes the credentials from the URLs a manifest names, so a tarball does not ship them.
+    ///
+    /// - `allocator`: An arena for the text and the parse.
+    /// - `source`: The manifest.
+    /// - `urls`: Whether a `.url`'s are removed too, which only a package already fetched can spare.
+    /// - Returns: The text, `source` itself when no URL holds any; `error.InvalidManifest` or allocation errors.
+    pub fn scrubbed(allocator: std.mem.Allocator, source: [:0]const u8, urls: bool) ![:0]const u8 {
+        const manifest = try mod.Manifest.parse(allocator, source);
+        var text = source;
+        for (manifest.entries) |entry| {
+            const fetched = if (urls) entry.url else null;
+            for ([_]?[]const u8{ entry.clone, entry.archive, fetched }) |named| {
+                const url = named orelse continue;
+                const clean = try Self.withoutCredentials(allocator, url);
+                if (clean.ptr != url.ptr) {
+                    text = try allocator.dupeSentinel(u8, try std.mem.replaceOwned(u8, allocator, text, url, clean), 0);
+                }
+            }
+        }
+        return text;
     }
 
     /// Lists the siblings `manifest` declares, queueing any not found before.
@@ -640,28 +662,6 @@ pub const Stage = struct {
                 return self.fail("cannot rewrite {s} in a build.zig.zon [{any}]", .{ edge.name, err });
             };
             text = edited orelse return self.fail("cannot find dependency {s} to rewrite", .{edge.name});
-        }
-        return text;
-    }
-
-    /// Removes the credentials from the URLs a manifest names, so a tarball does not ship them.
-    ///
-    /// - `allocator`: An arena for the text and the parse.
-    /// - `source`: The manifest.
-    /// - `urls`: Whether a `.url`'s are removed too, which only a package already fetched can spare.
-    /// - Returns: The text, `source` itself when no URL holds any; `error.InvalidManifest` or allocation errors.
-    pub fn scrubbed(allocator: std.mem.Allocator, source: [:0]const u8, urls: bool) ![:0]const u8 {
-        const manifest = try mod.Manifest.parse(allocator, source);
-        var text = source;
-        for (manifest.entries) |entry| {
-            const fetched = if (urls) entry.url else null;
-            for ([_]?[]const u8{ entry.clone, entry.archive, fetched }) |named| {
-                const url = named orelse continue;
-                const clean = try Self.withoutCredentials(allocator, url);
-                if (clean.ptr != url.ptr) {
-                    text = try allocator.dupeSentinel(u8, try std.mem.replaceOwned(u8, allocator, text, url, clean), 0);
-                }
-            }
         }
         return text;
     }

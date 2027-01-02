@@ -36,7 +36,7 @@ imported from other projects' `build.zig` instead of copied into each one.
   Other signing, notarization, publishing, and `.apk` packages are a separate
   packager's, which takes zigbuildx's output. 4.0.0 removed `Pkg` and `Apk`; 7.2.0
   brought the formats back as `Package`, and 8.4.0 `Pkg`, signed. The signed outputs are `Ipa`
-  (7.4.0, at an owner's request), since an iOS or tvOS app runs nowhere
+  (7.4.0, at an owner's request), since an iOS, tvOS or watchOS app runs nowhere
   unsigned, `Authenticode` (8.1.0, the owner's call, 2026-12-25), which
   signs Windows programs with an Azure account, and `DeveloperId` (8.2.0, the
   owner's call, 2026-12-27), which signs plain macOS programs, and `Pkg` (8.4.0,
@@ -74,10 +74,10 @@ imported from other projects' `build.zig` instead of copied into each one.
   `build.zig` changes.
 - `make device`: the device tool's tests (`src/device/`), over zigcoredevice's
   recorded `devicectl` output, so no device is touched; they need
-  `../zigcoredevice`: `zig build test-device -Ddevice-checkouts=<its parent>`.
-  Not part of `validate`. Run it after changing `DeviceInstall`,
-  `DeviceInstallRun`, `TimedRunner` or `Checkouts`, or when zigcoredevice's API
-  changes.
+  `../zigcoredevice`, 1.1.0 or later for the recorded watch: `zig build
+  test-device -Ddevice-checkouts=<its parent>`. Not part of `validate`. Run it
+  after changing `DeviceInstall`, `DeviceInstallRun`, `TimedRunner` or
+  `Checkouts`, or when zigcoredevice's API changes.
 - `make tag`: tags `v<.version>` and pushes it; `zigbuildx-pin` finds
   releases by that tag.
 - `make vendor`: the test "vendor end to end" in `src/deps/vendor.zig`, which
@@ -159,8 +159,11 @@ zig fetch --save=zigbuildx ../zigbuildx   # from the scratch package
   edit to the catalog rebuilds it. A real profile and Apple identity are the
   consumer's to try. For `aarch64-watchos.26.0-simulator`, `.linked` is a
   SwiftUI executable `swiftc` made of `exe`'s library: `plutil -p` shows
-  `WKApplication`, `WKWatchOnly` and a `UIDeviceFamily` of 4, and
-  `aarch64-watchos.26.0` fails with its message.
+  `WKApplication`, `WKWatchOnly` and a `UIDeviceFamily` of 4; for
+  `aarch64-watchos.26.0`, signed ad hoc, `vtool -show-build` says `WATCHOS` and
+  `codesign --verify --strict` passes, `codesign -dvvv` shows `Hash
+  choices=sha256` (as Apple's own signature does), and `aarch64-watchos.11.0` and
+  `arm-watchos.26.0` each fail with their message.
 - **`Simulator`:** `Ipa`'s scratch consumer for a Simulator target, with a step
   over `Simulator.addRun`: with no device of the platform booted it boots one
   of the newest runtime, with one booted it uses that, and a second run stops
@@ -171,8 +174,9 @@ zig fetch --save=zigbuildx ../zigbuildx   # from the scratch package
   step over it, first with no checkout beside it (the step names it, and plain
   `zig build` passes), then a symlink. A `.device` no device has fails with
   `devicectl`'s message and touches nothing; so does an empty one with several
-  devices in reach, which are listed. A Simulator, watchOS or macOS target and
-  a null `.ipa` each fail with their message. Installing for real changes
+  devices in reach, which are listed. A Simulator or macOS target and a
+  null `.ipa` each fail with their message, a watch's naming
+  `IpaOutput.installable`. Installing for real changes
   someone's device: ask its owner first, and never use an app it already has.
 - **`Authenticode`:** a scratch consumer beside symlinks to the checkouts, with
   two trivial programs for `-Dtarget=x86_64-windows` (then `aarch64`), a path
@@ -280,12 +284,12 @@ src/packaging/         installable packages of what the build makes
   deb.zig              Deb: a `.deb`, in process
   rpm.zig              Rpm: an `.rpm`, in process
   dmg.zig              Dmg: a `.dmg` of an `.app`, by `ditto` and `hdiutil`
-  ipa.zig              Ipa: `Ipa.add`, an iOS, tvOS or watchOS Simulator app and an `.ipa`
+  ipa.zig              Ipa: `Ipa.add`, an iOS, tvOS or watchOS app and an `.ipa`
                        (IpaOptions, IpaSigning, IpaOutput beside it)
   ipa_platform.zig     IpaPlatform: iphoneos/…/watchsimulator and their names
   simulator.zig        Simulator: `Simulator.addRun`, an app launched by `simctl`
                        (SimulatorOptions beside it)
-  device_install.zig   DeviceInstall: `DeviceInstall.add`, an `.ipa` onto a paired device
+  device_install.zig   DeviceInstall: `DeviceInstall.add`, an app onto a paired device
                        (DeviceInstallOptions beside it)
   ipa_run.zig          IpaRun: the host tool's `ipa` command, by Apple's tools
                        and the signer it is given
@@ -949,8 +953,11 @@ additions to ZIGSTYLE:
   [--assets=<dir arg> [--app-icon=]] [--sign [--certificate=
   --key=] [--profile=] [--entitlements=] [--store= [--development]]] [--ipa
   [--upload]]`, writing
-  `<out>/<name>.app` and, with `--ipa` (a device target signed with an
-  identity), `<out>/<name>.ipa`. The platform (`IpaPlatform.of`) is the
+  `<out>/<name>.app` and, with `--ipa` (an iOS or tvOS device target signed
+  with an identity, `IpaPlatform.packsIpa`), `<out>/<name>.ipa`. A watch's
+  signed `.app` is what its device installs, since an `.ipa` holds a watch app
+  only inside an iPhone app's; `IpaOutput.installable` is whichever of the two
+  a device takes, null while unsigned. The platform (`IpaPlatform.of`) is the
   executable's target, and `MinimumOSVersion` its stated minimum
   (`App.osVersionMin`), required. `--exe=` is `IpaOptions.linked` when set,
   else what `exe` emits: only `swiftc` links SwiftUI, so a watchOS app's `exe`
@@ -1017,8 +1024,11 @@ additions to ZIGSTYLE:
   or whose first part is the executable or one of `Ipa.reserved_names`
   (`Info.plist`, `embedded.mobileprovision`, `_CodeSignature`,
   `Assets.car`; case ignored, as a Mac's file system ignores it); a
-  watchOS device target (`IpaPlatform.problem`, which the tool checks too); a
-  library with no `linked`; a
+  library with no `linked`; a watch's minimum below watchOS 26
+  (`Ipa.min_watchos_major`), as an earlier one runs no arm64 app; a device's
+  target that is not arm64 (`Ipa.architectureProblem`, apart from `Ipa.problem`
+  as it reads the resolved target); `store` for a watch without `development`,
+  whose app would go nowhere; an upload for a watch or a Simulator; a
   Simulator with an identity, a profile without one, half an identity,
   `store` with a certificate, key or profile or without entitlements,
   `development` without `store`, an upload without `store` or with
@@ -1184,9 +1194,9 @@ additions to ZIGSTYLE:
   with shell functions in place of `xcrun` and `open`.
 - **`DeviceInstall` (`DeviceInstall.add`):** one run of the device tool
   (`ToolArtifact.addDevice`): `zigbuildx-device install --platform=<sdk>
-  --device=<device> --ipa=<file arg> [--launch]`, with side effects, so it runs
-  every time. The tool, rooted at `src/device_tool.zig`, is declared by
-  zigbuildx's `build.zig` only when `device-checkouts` names the folder
+  --device=<device> --package=<file or directory arg> [--launch]`, with side
+  effects, so it runs every time. The tool, rooted at `src/device_tool.zig`, is
+  declared by zigbuildx's `build.zig` only when `device-checkouts` names the folder
   zigcoredevice is in, a second instance of the zigbuildx dependency as the
   signing tool's is, and for the same reason (see *The signing tool*).
   zigcoredevice's library imports only std, so its module root is all
@@ -1197,18 +1207,20 @@ additions to ZIGSTYLE:
   neither hardened nor stripped. In order: a named device goes to `devicectl`
   as it is, which reports one it does not know; with none, `Device.list` is
   filtered to physical ones in reach (`supportsFiles`) of the app's platform
-  (`device_type` is `appleTV`, or it is iOS), and only a sole one is taken,
-  since an install on the wrong device is not undone by the next build; then
-  `AppService.install`, and with `--launch` `AppService.launch` of the bundle
-  ID the install reported, ending a running copy. Both wait out a locked device
-  (zigcoredevice's 30 s). `devicectl` sets itself no limit, so `TimedRunner`,
-  zigcoredevice's `Runner` here, stops a call at 10 minutes, and hands back a
-  failed run whose error output says so, which zigcoredevice reports as the
-  reason. `DeviceInstallRun.run` returns its failure as a message, for
-  `command` to log, so the tests play recorded answers to it through a
-  `FakeRunner`. `ipa` is optional so that a consumer passes `IpaOutput.ipa` as
-  it is, and a build that makes none fails only this step. Neither a
-  distribution build nor a vendored tree stages the checkout.
+  (`DeviceInstallRun.runsApp`, each `device_type` by name: a kind zigcoredevice
+  comes to list, as it did watches in 1.1.0, is then never taken for an
+  iPhone), and only a sole one is taken, since an install on the wrong device is
+  not undone by the next build; then `AppService.install`, and with `--launch`
+  `AppService.launch` of the bundle ID the install reported, ending a running
+  copy. Both wait out a locked device (zigcoredevice's 30 s). `devicectl` sets
+  itself no limit, so `TimedRunner`, zigcoredevice's `Runner` here, stops a call
+  at 10 minutes, and hands back a failed run whose error output says so, which
+  zigcoredevice reports as the reason. `DeviceInstallRun.run` returns its
+  failure as a message, for `command` to log, so the tests play recorded answers
+  to it through a `FakeRunner`. `ipa` is optional so that a consumer passes
+  `IpaOutput.installable` (or `.ipa`) as it is, and a build that makes none
+  fails only this step. Neither a distribution build nor a vendored tree stages
+  the checkout.
 - **`Android`:** the SDK from `ANDROID_HOME`, `ANDROID_SDK_ROOT` or Android
   Studio's default, the NDK from `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT` or
   the newest under the SDK. `configure` adds a libc file and 16 KB pages;
@@ -1274,7 +1286,15 @@ additions to ZIGSTYLE:
 - **rpm 6 refuses unsigned packages** (`%_pkgverify_level` is `all`):
   `rpm -i` fails with "no signature" unless given `--nosignature`, while
   `dnf install ./x.rpm` warns and installs. Signing stays a packager's.
-- **Compatibility:** 9.0.0 adds a watchOS Simulator target to `Ipa`,
+- **Compatibility:** 9.1.0 builds and signs a watchOS app for a device, and
+  `DeviceInstall` installs it; `IpaOutput.installable` is new. A sole watch is
+  found unnamed only with a zigcoredevice of 1.1.0 or later, the first to list
+  watches. A watchOS device target, once refused, builds. An iOS or tvOS
+  device's target that is not arm64 (`arm-ios`), once built, is refused. The
+  signing tool changed, so macOS asks once more whether it may read a kept
+  token. A watch's app is signed with SHA-256 alone, as Apple's is, only with a
+  zigcodesign checkout from 2027-01-01 or later; an earlier one adds SHA-1.
+  Nothing else changes. 9.0.0 adds a watchOS Simulator target to `Ipa`,
   `IpaOptions.linked` (the program `swiftc` made of `exe`'s library), and
   `Simulator` and `SimulatorOptions`, and `DeviceInstall` and
   `DeviceInstallOptions`, which need a zigcoredevice checkout of 1.0.0 or later
@@ -1432,13 +1452,15 @@ reaches `std.debug.print` does not compile for Apple's other platforms.
   packager's, under *Unsigned output, four signed outputs, no releases*); a
   universal `lipo` bundle; `Exec=` arguments other than the `opens` field
   code; a `linux_subdir` for other targets.
-- **`Ipa` beyond an iOS or tvOS app:** visionOS (`IpaPlatform` has none), a
-  watchOS app for a device (`Ipa.problem` refuses one: its `.ipa` wraps it in
-  an iPhone app's, not worked out), app extensions, embedded frameworks and dSYMs are not
-  built.
+- **`Ipa` beyond an iOS, tvOS or watchOS app:** visionOS (`IpaPlatform` has none), a
+  watch app inside an iPhone app's `.ipa` (what the App Store and TestFlight
+  take; a watch's own `.app` installs from a Mac alone), a watch before Series 9
+  or watchOS 26 (`arm64_32`), app extensions, embedded frameworks and dSYMs are
+  not built.
 - **`DeviceInstall`, still to check:** a scratch consumer installed, launched and
   upgraded a development-signed app on an iPhone 12 Pro Max over USB
-  (2026-12-31). Not yet: an Apple TV, an iPad, Wi-Fi, and a locked device.
+  (2026-12-31). Not yet: an Apple TV, an iPad, an Apple Watch, Wi-Fi, and a
+  locked device.
 - **`DeviceInstall` beyond installing:** removing an app, its console output
   and several devices at once are not built.
 - **`Authenticode`, still to check:** it has signed x86_64 programs with a real

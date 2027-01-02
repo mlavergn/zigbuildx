@@ -20,8 +20,8 @@ pub const AppOpens = enum {
     ///
     /// - `self`: What the app opens.
     /// - Returns: ` %f`, ` %F`, ` %u` or ` %U`, or empty for `nothing`.
-    pub fn execSuffix(self: Self) []const u8 {
-        return switch (self) {
+    pub fn execSuffix(self: *const Self) []const u8 {
+        return switch (self.*) {
             .nothing => "",
             .file => " %f",
             .files => " %F",

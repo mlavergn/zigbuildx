@@ -1,7 +1,7 @@
 const std = @import("std");
 
-/// The Apple platform an `.ipa` (or a Simulator `.app`) is built for: its
-/// SDK name and what its bundle's `Info.plist` and asset catalog say of it.
+/// The Apple platform an app is built for: its SDK name and what its
+/// bundle's `Info.plist` and asset catalog say of it.
 pub const IpaPlatform = enum {
     const Self = @This();
     /// iPhone and iPad devices.
@@ -35,16 +35,16 @@ pub const IpaPlatform = enum {
     ///
     /// - `self`: The platform.
     /// - Returns: `appletvos`, `iphonesimulator`, ….
-    pub fn sdkName(self: Self) []const u8 {
-        return @tagName(self);
+    pub fn sdkName(self: *const Self) []const u8 {
+        return @tagName(self.*);
     }
 
     /// Returns the platform as `CFBundleSupportedPlatforms` names it.
     ///
     /// - `self`: The platform.
     /// - Returns: `AppleTVOS`, `iPhoneSimulator`, ….
-    pub fn bundlePlatform(self: Self) []const u8 {
-        return switch (self) {
+    pub fn bundlePlatform(self: *const Self) []const u8 {
+        return switch (self.*) {
             .iphoneos => "iPhoneOS",
             .iphonesimulator => "iPhoneSimulator",
             .appletvos => "AppleTVOS",
@@ -58,22 +58,22 @@ pub const IpaPlatform = enum {
     ///
     /// - `self`: The platform.
     /// - Returns: `true` for a Simulator.
-    pub fn isSimulator(self: Self) bool {
-        return switch (self) {
+    pub fn isSimulator(self: *const Self) bool {
+        return switch (self.*) {
             .iphonesimulator, .appletvsimulator, .watchsimulator => true,
             .iphoneos, .appletvos, .watchos => false,
         };
     }
 
-    /// Describes why no app is built for the platform.
+    /// Reports whether an app signed for the platform is packed as an `.ipa`.
     ///
     /// - `self`: The platform.
-    /// - Returns: The message, or null for a platform apps are built for.
-    pub fn problem(self: Self) ?[]const u8 {
-        return switch (self) {
-            // A device's `.ipa` wraps the watch app in an iPhone app's, which is not built here.
-            .watchos => "a watchOS app is built for its Simulator only (aarch64-watchos.26.0-simulator)",
-            .iphoneos, .iphonesimulator, .appletvos, .appletvsimulator, .watchsimulator => null,
+    /// - Returns: `true` for iPhone, iPad and Apple TV devices.
+    pub fn packsIpa(self: *const Self) bool {
+        return switch (self.*) {
+            .iphoneos, .appletvos => true,
+            // An `.ipa` holds a watch's app only inside an iPhone app's, so a watch is given the `.app`.
+            .iphonesimulator, .appletvsimulator, .watchos, .watchsimulator => false,
         };
     }
 
@@ -81,8 +81,8 @@ pub const IpaPlatform = enum {
     ///
     /// - `self`: The platform.
     /// - Returns: `iOS`, `tvOS` or `watchOS`.
-    pub fn osName(self: Self) []const u8 {
-        return switch (self) {
+    pub fn osName(self: *const Self) []const u8 {
+        return switch (self.*) {
             .iphoneos, .iphonesimulator => "iOS",
             .appletvos, .appletvsimulator => "tvOS",
             .watchos, .watchsimulator => "watchOS",
@@ -93,23 +93,22 @@ pub const IpaPlatform = enum {
     ///
     /// - `self`: The platform.
     /// - Returns: `ios`, `tvos` or `watchos`.
-    pub fn osTag(self: Self) []const u8 {
-        return switch (self) {
+    pub fn osTag(self: *const Self) []const u8 {
+        return switch (self.*) {
             .iphoneos, .iphonesimulator => "ios",
             .appletvos, .appletvsimulator => "tvos",
             .watchos, .watchsimulator => "watchos",
         };
     }
 
-    /// Returns the `Info.plist` lines the platform's apps have beside the
-    /// others': how an iPhone or an Apple TV launches one, or that a watch's
-    /// is an app of its own, with no iPhone app beside it.
+    /// Returns the `Info.plist` lines that only the platform's apps have.
     ///
     /// - `self`: The platform.
     /// - Returns: The `<key>` lines, each ended.
-    pub fn plistKeys(self: Self) []const u8 {
-        return switch (self) {
+    pub fn plistKeys(self: *const Self) []const u8 {
+        return switch (self.*) {
             .iphoneos, .iphonesimulator, .appletvos, .appletvsimulator => "    <key>UILaunchScreen</key><dict/>\n    <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>\n",
+            // An app of the watch's own, with no iPhone app beside it.
             .watchos, .watchsimulator => "    <key>WKApplication</key><true/>\n    <key>WKWatchOnly</key><true/>\n",
         };
     }
@@ -118,8 +117,8 @@ pub const IpaPlatform = enum {
     ///
     /// - `self`: The platform.
     /// - Returns: The `<integer>` elements.
-    pub fn deviceFamilies(self: Self) []const u8 {
-        return switch (self) {
+    pub fn deviceFamilies(self: *const Self) []const u8 {
+        return switch (self.*) {
             .iphoneos, .iphonesimulator => "<integer>1</integer><integer>2</integer>",
             .appletvos, .appletvsimulator => "<integer>3</integer>",
             .watchos, .watchsimulator => "<integer>4</integer>",
@@ -130,8 +129,8 @@ pub const IpaPlatform = enum {
     ///
     /// - `self`: The platform.
     /// - Returns: The device names.
-    pub fn assetDevices(self: Self) []const []const u8 {
-        return switch (self) {
+    pub fn assetDevices(self: *const Self) []const []const u8 {
+        return switch (self.*) {
             .iphoneos, .iphonesimulator => &.{ "iphone", "ipad" },
             .appletvos, .appletvsimulator => &.{"tv"},
             .watchos, .watchsimulator => &.{"watch"},
@@ -171,8 +170,8 @@ test "the plist and actool names follow the platform" {
     try std.testing.expectEqualStrings("iOS", IpaPlatform.iphoneos.osName());
 }
 
-test "problem refuses a watch device alone" {
+test "packsIpa is a device's, but a watch's" {
     for (std.enums.values(IpaPlatform)) |platform| {
-        try std.testing.expectEqual(platform == .watchos, platform.problem() != null);
+        try std.testing.expectEqual(!platform.isSimulator() and platform != .watchos, platform.packsIpa());
     }
 }

@@ -42,9 +42,8 @@ pub const Simulator = struct {
         \\xcrun simctl launch "$device" "$2"
     ;
 
-    /// Declares the step that runs the app: in the platform's booted device
-    /// (of several, the first of the newest runtime), else in the first of its
-    /// newest runtime, which it boots.
+    /// Declares the step that runs the app in the platform's booted device, else in one it boots.
+    /// Of several, it takes the first of the newest runtime.
     ///
     /// - `b`: The build graph.
     /// - `options`: The app.

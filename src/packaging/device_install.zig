@@ -5,9 +5,11 @@ const mod = @import("module.zig");
 /// What `DeviceInstall.add` installs, and where.
 pub const DeviceInstallOptions = struct {
     const Self = @This();
-    /// The `.ipa` (`IpaOutput.ipa`), signed for the device; null, as a build that signs none gives, fails the step.
+    /// The `.ipa`, or a watch's `.app`, signed for the device
+    /// (`IpaOutput.installable`); null, as a build that signs none gives,
+    /// fails the step.
     ipa: ?std.Build.LazyPath,
-    /// The target it was built for: an iOS or tvOS device's.
+    /// The target it was built for: an iOS, tvOS or watchOS device's.
     target: std.Build.ResolvedTarget,
     /// The device's name, UDID, ECID, serial number or CoreDevice identifier;
     /// empty for the only one of the target's platform in reach.
@@ -16,7 +18,7 @@ pub const DeviceInstallOptions = struct {
     launch: bool = false,
 };
 
-/// Installs an `.ipa` on an iPhone, iPad or Apple TV paired with this Mac.
+/// Installs an app on an iPhone, iPad, Apple TV or Apple Watch paired with this Mac.
 ///
 /// The device tool's `install` command does the work while the build runs,
 /// with zigcoredevice's module linked in, which drives Xcode's `devicectl`
@@ -46,7 +48,11 @@ pub const DeviceInstall = struct {
         const run = zigbuildx.deps.ToolArtifact.addDevice(b, checkouts);
         run.setName("install on a device");
         run.addArgs(&.{ Self.command_name, b.fmt("--platform={s}", .{platform.?.sdkName()}), b.fmt("--device={s}", .{options.device}) });
-        run.addFileArg2(options.ipa.?, .{ .prefix = "--ipa=" });
+        if (platform.?.packsIpa()) {
+            run.addFileArg2(options.ipa.?, .{ .prefix = "--package=" });
+        } else {
+            run.addDirectoryArg2(options.ipa.?, .{ .prefix = "--package=" });
+        }
         if (options.launch) {
             run.addArg("--launch");
         }
@@ -75,19 +81,19 @@ pub const DeviceInstall = struct {
     ///
     /// - `allocator`: Owns the message.
     /// - `platform`: The target's platform, or null when it is not iOS, tvOS or watchOS.
-    /// - `has_ipa`: Whether the build makes an `.ipa`.
+    /// - `has_ipa`: Whether the build makes an `.ipa`, or a watch's signed `.app`.
     /// - `host`: The OS the build runs on.
     /// - Returns: The message, or null when nothing is wrong; allocation errors.
     fn problem(allocator: std.mem.Allocator, platform: ?mod.IpaPlatform, has_ipa: bool, host: std.Target.Os.Tag) !?[]u8 {
-        const known = platform orelse return try allocator.dupe(u8, "device install: the target is not an iOS or tvOS device's (-Dtarget=aarch64-ios.26.0)");
-        if (known.problem()) |message| {
-            return try allocator.print("device install: {s}", .{message});
-        }
+        const known = platform orelse return try allocator.dupe(u8, "device install: the target is not an iOS, tvOS or watchOS device's (-Dtarget=aarch64-ios.26.0)");
         if (known.isSimulator()) {
             return try allocator.print("device install: a device runs no app built for the Simulator (-Dtarget=aarch64-{s}.26.0); Simulator.addRun runs one", .{known.osTag()});
         }
+        if (!has_ipa and !known.packsIpa()) {
+            return try allocator.dupe(u8, "device install: a watch installs the signed .app, which is IpaOutput.installable (IpaOutput.ipa is null for a watch); it is null too unless signed with an identity (IpaOptions.signing)");
+        }
         if (!has_ipa) {
-            return try allocator.dupe(u8, "device install: the build makes no .ipa; a device takes one signed with an identity (IpaOptions.signing)");
+            return try allocator.dupe(u8, "device install: the build makes no app signed for a device, which takes one signed with an identity (IpaOptions.signing)");
         }
         if (host != .macos) {
             return try allocator.dupe(u8, "device install: it needs a Mac with Xcode, whose devicectl reaches the device");
@@ -102,15 +108,18 @@ pub const DeviceInstall = struct {
 test "problem names what keeps an app off a device" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    // The platform, whether there is an `.ipa`, the host, and what the message holds.
+    // The platform, whether there is an app, the host, and what the message holds.
     const cases = [_]struct { ?mod.IpaPlatform, bool, std.Target.Os.Tag, ?[]const u8 }{
         .{ .iphoneos, true, .macos, null },
         .{ .appletvos, true, .macos, null },
-        .{ null, true, .macos, "not an iOS or tvOS device's" },
-        .{ .watchos, true, .macos, "Simulator only" },
+        .{ .watchos, true, .macos, null },
+        .{ .watchsimulator, false, .macos, "aarch64-watchos.26.0" },
+        .{ null, true, .macos, "not an iOS, tvOS or watchOS device's" },
         // Said before the `.ipa`, which a Simulator build never makes.
         .{ .appletvsimulator, false, .macos, "aarch64-tvos.26.0" },
-        .{ .iphoneos, false, .macos, "makes no .ipa" },
+        .{ .iphoneos, false, .macos, "makes no app signed" },
+        // A watch's `IpaOutput.ipa` is always null, however it is signed.
+        .{ .watchos, false, .macos, "IpaOutput.installable" },
         .{ .iphoneos, true, .linux, "needs a Mac" },
     };
     for (cases) |case| {

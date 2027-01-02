@@ -32,7 +32,7 @@ pub const Signing = struct {
     pub fn addRun(b: *std.Build, name: []const u8) *std.Build.Step.Run {
         const parent = zigbuildx.core.Checkouts.folder(b) catch |err| std.process.fatal("cannot resolve the package root [{any}]", .{err});
         const need = b.fmt("{s}: signing links zigcodesign from its checkout", .{name});
-        const message = zigbuildx.core.Checkouts.problem(b, parent, std.meta.fieldNames(SigningCheckout), need) catch @panic("OOM") orelse return zigbuildx.deps.ToolArtifact.addSigning(b, parent);
+        const message = zigbuildx.core.Checkouts.problem(b, parent, @typeInfo(SigningCheckout).@"enum".field_names, need) catch @panic("OOM") orelse return zigbuildx.deps.ToolArtifact.addSigning(b, parent);
         // The plain tool stands in, never run, so the caller declares its arguments and outputs either way.
         const run = b.addRunArtifact(zigbuildx.deps.ToolArtifact.add(b));
         run.step.dependOn(&b.addFail(message).step);

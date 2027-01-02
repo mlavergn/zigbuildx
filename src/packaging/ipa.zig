@@ -41,7 +41,7 @@ pub const IpaSigning = struct {
 
 /// What `Ipa.add` builds: an iOS, tvOS or watchOS app, laid out flat as those
 /// platforms run it, and, signed with an identity for an iOS or tvOS device,
-/// its `.ipa`. A watchOS app is built for its Simulator only.
+/// its `.ipa`. A watch's app is the bundle alone, one of the watch's own.
 pub const IpaOptions = struct {
     const Self = @This();
     /// The app's name: `<name>.app`, its executable, `CFBundleName` and `CFBundleDisplayName`.
@@ -52,8 +52,8 @@ pub const IpaOptions = struct {
     version: []const u8,
     /// `CFBundleVersion`, one to three numbers; empty for `version`'s.
     build_number: []const u8 = "",
-    /// The executable, built for an iOS or tvOS target (device or Simulator)
-    /// or a watchOS Simulator, whose stated minimum (`aarch64-tvos.26.0`) is
+    /// The executable, built for an iOS, tvOS or watchOS target (device or
+    /// Simulator), whose stated minimum (`aarch64-tvos.26.0`) is
     /// `MinimumOSVersion`.
     exe: *std.Build.Step.Compile,
     /// The program to bundle in place of what `exe` emits, for one another
@@ -83,11 +83,14 @@ pub const IpaOutput = struct {
     const Self = @This();
     /// The `<name>.app`, signed as `IpaOptions.signing` says.
     app: std.Build.LazyPath,
-    /// The `<name>.ipa`, for a device build signed with an identity; null otherwise.
+    /// The `<name>.ipa`, for an iOS or tvOS device build signed with an identity; null otherwise.
     ipa: ?std.Build.LazyPath,
+    /// What a device installs (`DeviceInstallOptions.ipa`): the `.ipa`, or for a
+    /// watch the `.app`; null unless it is signed with an identity for a device.
+    installable: ?std.Build.LazyPath,
 };
 
-/// Builds an iOS, tvOS or watchOS Simulator app bundle and, signed for an iOS or tvOS device, its `.ipa`.
+/// Builds an iOS, tvOS or watchOS app bundle and, signed for an iOS or tvOS device, its `.ipa`.
 ///
 /// The host tool's `ipa` command does the work while the build runs: it lays
 /// out `<name>.app`, writes `Info.plist` with the keys Xcode adds (the SDK's
@@ -102,6 +105,8 @@ pub const Ipa = struct {
     pub const command_name = "ipa";
     /// What the bundle holds of its own, which no file of `IpaOptions.files` may replace (nor the executable).
     pub const reserved_names = [_][]const u8{ "Info.plist", "embedded.mobileprovision", "_CodeSignature", "Assets.car" };
+    /// The first watchOS that runs an arm64 app on a watch; an earlier one takes only `arm64_32`, which is not built.
+    const min_watchos_major = 26;
     /// `reserved_names`, for messages.
     const reserved_list = list: {
         var text: []const u8 = reserved_names[0];
@@ -127,7 +132,9 @@ pub const Ipa = struct {
         // The asset catalog is a directory argument, hashed by its path, Xcode's versions are read as the step runs,
         // and the identity's files sit outside the build: run every time (about a tenth of a second without signing).
         run.has_side_effects = true;
-        if (Self.problem(b.allocator, options, platform, target.query) catch @panic("OOM")) |message| {
+        const found = Self.problem(b.allocator, options, platform, target.query) catch @panic("OOM") orelse
+            Self.architectureProblem(b.allocator, options.name, target.result) catch @panic("OOM");
+        if (found) |message| {
             run.step.dependOn(&b.addFail(message).step);
         }
         // The command, then where it writes: `zigbuildx ipa <out> …`.
@@ -158,7 +165,8 @@ pub const Ipa = struct {
             }
         }
         const device = if (platform) |known| !known.isSimulator() else false;
-        const packs_ipa = if (options.signing) |signing| Self.signs(signing) and device else false;
+        const signed_for_device = if (options.signing) |signing| Self.signs(signing) and device else false;
+        const packs_ipa = signed_for_device and platform.?.packsIpa();
         if (options.signing) |signing| {
             run.addArg("--sign");
             if (signing.certificate) |path| {
@@ -186,10 +194,10 @@ pub const Ipa = struct {
         if (options.upload) {
             run.addArg("--upload");
         }
-        return IpaOutput{
-            .app = out.path(b, b.fmt("{s}.app", .{options.name})),
-            .ipa = if (packs_ipa) out.path(b, b.fmt("{s}.ipa", .{options.name})) else null,
-        };
+        const app = out.path(b, b.fmt("{s}.app", .{options.name}));
+        const ipa = if (packs_ipa) out.path(b, b.fmt("{s}.ipa", .{options.name})) else null;
+        const watch_app = if (signed_for_device) app else null;
+        return IpaOutput{ .app = app, .ipa = ipa, .installable = ipa orelse watch_app };
     }
 
     /// Reports whether signing uses an identity, rather than signing ad hoc.
@@ -214,12 +222,13 @@ pub const Ipa = struct {
         if (options.build_number.len != 0 and !Self.isPlainVersion(options.build_number)) {
             return try allocator.print("{s}: build_number \"{s}\" must be one to three numbers", .{ options.name, options.build_number });
         }
-        const known = platform orelse return try allocator.print("{s}: an .ipa needs an iOS or tvOS target (aarch64-tvos.26.0, aarch64-ios.18.0-simulator), or a watchOS Simulator's", .{options.name});
-        if (known.problem()) |message| {
-            return try allocator.print("{s}: {s}", .{ options.name, message });
-        }
+        const known = platform orelse return try allocator.print("{s}: an app needs an iOS, tvOS or watchOS target (aarch64-tvos.26.0, aarch64-ios.18.0-simulator)", .{options.name});
         if (try zigbuildx.platform.App.osVersionMin(allocator, query) == null) {
             return try allocator.print("{s}: the target states no minimum {s} (-Dtarget=aarch64-{s}.26.0)", .{ options.name, known.osName(), known.osTag() });
+        }
+        // A Simulator runs arm64 whatever its version.
+        if (known == .watchos and query.os_version_min.?.semver.major < Self.min_watchos_major) {
+            return try allocator.print("{s}: a watch runs an arm64 app from watchOS {d}.0; state that minimum or later (-Dtarget=aarch64-watchos.{d}.0)", .{ options.name, Self.min_watchos_major, Self.min_watchos_major });
         }
         if (options.linked == null and !Self.isProgram(options.exe.kind)) {
             return try allocator.print("{s}: exe is a library, not a program; set linked to the executable made of it", .{options.name});
@@ -238,6 +247,9 @@ pub const Ipa = struct {
         }
         if (options.app_icon.len != 0 and options.assets == null) {
             return try allocator.print("{s}: app_icon names a set in assets, which is null", .{options.name});
+        }
+        if (options.upload and !known.packsIpa()) {
+            return try allocator.print("{s}: only an iOS or tvOS device's .ipa is uploaded", .{options.name});
         }
         if (options.upload and (options.signing == null or options.signing.?.store == null)) {
             return try allocator.print("{s}: an upload needs signing from a store, whose App Store Connect key it uploads with", .{options.name});
@@ -273,7 +285,26 @@ pub const Ipa = struct {
         if (signing.development and signing.store == null) {
             return try allocator.print("{s}: development names the store's development identity, so it needs store", .{options.name});
         }
+        // Else the owner is asked to approve an app with nowhere to go.
+        if (known == .watchos and signing.store != null and !signing.development) {
+            return try allocator.print("{s}: a watch installs no app signed for the App Store, and it is not uploaded on its own; set development", .{options.name});
+        }
         return null;
+    }
+
+    /// Describes a processor that no device of the target's platform has, as the build's failure message.
+    ///
+    /// - `allocator`: Owns the message.
+    /// - `name`: The app's name.
+    /// - `target`: The executable's target.
+    /// - Returns: The message, or null for an arm64 device's target, a Simulator's or another platform's; allocation errors.
+    fn architectureProblem(allocator: std.mem.Allocator, name: []const u8, target: std.Target) !?[]u8 {
+        const known = mod.IpaPlatform.of(target) orelse return null;
+        // A Simulator runs what its Mac does. `aarch64` with 32-bit pointers is a watch's `arm64_32`.
+        if (known.isSimulator() or (target.cpu.arch == .aarch64 and target.ptrBitWidth() == 64)) {
+            return null;
+        }
+        return try allocator.print("{s}: a device runs an arm64 app, not a {d}-bit {t} one (-Dtarget=aarch64-{s}.26.0)", .{ name, target.ptrBitWidth(), target.cpu.arch, known.osTag() });
     }
 
     /// Reports whether an artifact is a program an app can run.
@@ -345,12 +376,16 @@ test "problem names the first bad option" {
     const tv: std.Target.Query = .{ .os_tag = .tvos, .os_version_min = .{ .semver = .{ .major = 26, .minor = 0, .patch = 0 } } };
     try std.testing.expectEqual(null, try Ipa.problem(allocator, TestIpa.options(), .appletvos, tv));
 
-    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, TestIpa.options(), null, tv)).?, "iOS or tvOS target") != null);
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, TestIpa.options(), null, tv)).?, "iOS, tvOS or watchOS target") != null);
     try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, TestIpa.options(), .appletvos, .{ .os_tag = .tvos })).?, "no minimum tvOS") != null);
     const watch: std.Target.Query = .{ .os_tag = .watchos, .abi = .simulator, .os_version_min = .{ .semver = .{ .major = 26, .minor = 0, .patch = 0 } } };
     try std.testing.expectEqual(null, try Ipa.problem(allocator, TestIpa.options(), .watchsimulator, watch));
     try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, TestIpa.options(), .watchsimulator, .{ .os_tag = .watchos, .abi = .simulator })).?, "no minimum watchOS") != null);
-    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, TestIpa.options(), .watchos, watch)).?, "Simulator only") != null);
+    try std.testing.expectEqual(null, try Ipa.problem(allocator, TestIpa.options(), .watchos, watch));
+    // A watch before watchOS 26 runs no arm64 app; its Simulator does.
+    const old_watch: std.Target.Query = .{ .os_tag = .watchos, .os_version_min = .{ .semver = .{ .major = 25, .minor = 9, .patch = 0 } } };
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, TestIpa.options(), .watchos, old_watch)).?, "from watchOS 26.0") != null);
+    try std.testing.expectEqual(null, try Ipa.problem(allocator, TestIpa.options(), .watchsimulator, old_watch));
 
     var options = TestIpa.options();
     options.build_number = "202612031200+1";
@@ -397,6 +432,12 @@ test "problem names the first bad option" {
     try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "takes no certificate, key or profile") != null);
     options.signing = .{ .development = true };
     try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "needs store") != null);
+    // A watch's app goes to no store on its own, so only the development identity is of use.
+    options.signing = .{ .store = "../team.zsec", .entitlements = "app.entitlements" };
+    try std.testing.expectEqual(null, try Ipa.problem(allocator, options, .appletvos, tv));
+    try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .watchos, watch)).?, "set development") != null);
+    options.signing.?.development = true;
+    try std.testing.expectEqual(null, try Ipa.problem(allocator, options, .watchos, watch));
     // An upload takes the store's App Store Connect key, and an App Store identity.
     options = TestIpa.options();
     options.upload = true;
@@ -405,6 +446,31 @@ test "problem names the first bad option" {
     try std.testing.expect(std.mem.find(u8, (try Ipa.problem(allocator, options, .appletvos, tv)).?, "never for development") != null);
     options.signing.?.development = false;
     try std.testing.expectEqual(null, try Ipa.problem(allocator, options, .appletvos, tv));
+}
+
+test "architectureProblem refuses a device's target that is not arm64" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    // The target, and whether it is refused.
+    const cases = [_]struct { std.Target.Query, bool }{
+        .{ .{ .cpu_arch = .aarch64, .os_tag = .watchos }, false },
+        .{ .{ .cpu_arch = .aarch64, .os_tag = .ios }, false },
+        .{ .{ .cpu_arch = .aarch64, .os_tag = .tvos }, false },
+        .{ .{ .cpu_arch = .arm, .os_tag = .watchos }, true },
+        .{ .{ .cpu_arch = .aarch64, .os_tag = .watchos, .abi = .ilp32 }, true },
+        .{ .{ .cpu_arch = .arm, .os_tag = .ios }, true },
+        .{ .{ .cpu_arch = .x86_64, .os_tag = .tvos }, true },
+        // An Intel Mac's Simulator.
+        .{ .{ .cpu_arch = .x86_64, .os_tag = .ios, .abi = .simulator }, false },
+        .{ .{ .cpu_arch = .x86_64, .os_tag = .linux }, false },
+    };
+    for (cases) |case| {
+        const message = try Ipa.architectureProblem(arena.allocator(), "Hello", try std.zig.system.resolveTargetQuery(std.testing.io, case[0]));
+        try std.testing.expectEqual(case[1], message != null);
+        if (message) |text| {
+            try std.testing.expect(std.mem.find(u8, text, "a device runs an arm64 app") != null);
+        }
+    }
 }
 
 test "problem refuses a library with no program made of it" {

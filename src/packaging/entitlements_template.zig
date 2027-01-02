@@ -27,8 +27,8 @@ pub const EntitlementsVariable = enum {
     ///
     /// - `self`: The variable.
     /// - Returns: `true` when it does.
-    pub fn needsTeam(self: Self) bool {
-        return self != .bundleIdentifier;
+    pub fn needsTeam(self: *const Self) bool {
+        return self.* != .bundleIdentifier;
     }
 };
 

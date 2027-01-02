@@ -4,7 +4,7 @@
 //! zigcoredevice to import. As in `src/signing/`, `device_tool.zig`'s test
 //! block has the `refAllDecls`.
 
-/// Installs an `.ipa` on a device: the `install` command.
+/// Installs an app on a device: the `install` command.
 pub const DeviceInstallRun = @import("device_install_run.zig").DeviceInstallRun;
 /// Runs `devicectl` within a time limit.
 pub const TimedRunner = @import("timed_runner.zig").TimedRunner;

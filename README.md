@@ -19,8 +19,8 @@ It covers three jobs:
   NDK, GUI apps laid out as their platform runs them, and the directories a
   program keeps its files in.
 - **Delivery.** What a build hands on: unsigned `.deb`, `.rpm` and `.dmg`
-  packages, a signed iOS or tvOS app and its `.ipa`, signed Windows and
-  macOS programs, a signed macOS `.pkg`, and generated docs that include
+  packages, a signed iOS, tvOS or watchOS app and an `.ipa`, signed Windows
+  and macOS programs, a signed macOS `.pkg`, and generated docs that include
   private declarations, served locally.
 
 | Extension | What it does |
@@ -33,9 +33,9 @@ It covers three jobs:
 | `Package` | Builds installable packages from `package.zon` and the build's artifacts: a `.deb` and an `.rpm` for Linux, a `.dmg` for macOS |
 | `Platform` | Hands the program `package.zon`'s name and version and the directories it keeps its files in (`~/.local/bin`, `~/.config/<name>`, `~/.cache/<name>`), as constants and as functions that fill in the home where it runs |
 | `Install` | Says where each of a project's products installs for one user on the target's OS (an application, a binary, a login program, a daemon), from `package.zon`, and hands the program the code that finishes the path where it runs; `UserInstall` installs one there for the user running the build |
-| `Ipa` | Builds an iOS or tvOS app as Xcode would lay it out, signs it with zigcodesign, packs its `.ipa`, and can upload it to TestFlight; and a watchOS app for the Simulator |
+| `Ipa` | Builds an iOS or tvOS app as Xcode would lay it out, signs it with zigcodesign, packs its `.ipa`, and can upload it to TestFlight; and a watchOS app |
 | `Simulator` | Installs and launches an iOS, tvOS or watchOS app in Apple's Simulator, as a build step |
-| `DeviceInstall` | Installs an `.ipa` on an iPhone, iPad or Apple TV paired with your Mac, as a build step, and can launch it |
+| `DeviceInstall` | Installs an app on an iPhone, iPad, Apple TV or Apple Watch paired with your Mac, as a build step, and can launch it |
 | `Authenticode` | Signs Windows programs with Azure Artifact Signing, from a Mac, once you approve by Touch ID |
 | `DeveloperId` | Signs macOS programs (plain executables) with a Developer ID Application certificate |
 | `Pkg` | Builds a signed macOS installer (`.pkg`) that installs command line programs under `/usr/local` and puts them on `PATH` |
@@ -46,9 +46,9 @@ It covers three jobs:
 
 - **Not a signer.** zigbuildx makes what a build produces, unsigned: an
   `.app` or a desktop entry, and `.deb`, `.rpm` or `.dmg` packages. The four
-  exceptions are `Ipa`, since an iOS or tvOS app runs nowhere unsigned, and
-  `Authenticode`, `DeveloperId` and `Pkg`, since Windows and macOS warn about a
-  program or an installer whose maker they cannot tell.
+  exceptions are `Ipa`, since an iOS, tvOS or watchOS app runs nowhere
+  unsigned, and `Authenticode`, `DeveloperId` and `Pkg`, since Windows and
+  macOS warn about a program or an installer whose maker they cannot tell.
   They sign with [zigcodesign](https://github.com/mlavergn/zigcodesign),
   linked in: `Ipa` with an identity and a profile from files or a secrets
   store the build names, `Authenticode` with an Azure account from such a
@@ -84,7 +84,8 @@ It covers three jobs:
     Settings > Components).
   - `DeviceInstall`: a Mac with Xcode, a paired device with Developer Mode on,
     and the zigcoredevice checkout beside your package (`../zigcoredevice`),
-    1.0.0 or later; a build that installs on no device needs none.
+    1.0.0 or later (1.1.0 to find a watch you do not name); a build that
+    installs on no device needs none.
   - `Authenticode`: a Mac, the four checkouts `Ipa` signs with, an [Azure Artifact
     Signing](https://learn.microsoft.com/azure/artifact-signing/) account, and
     network access while it signs.
@@ -480,13 +481,13 @@ const settings = try package.configFilePath(allocator, environ_map) orelse retur
   `../share` holds the desktop entry.
 - Nothing is created: the program makes its directories when it first writes.
 
-### iOS and tvOS apps (`.ipa`)
+### iOS, tvOS and watchOS apps (`.ipa`)
 
-`Ipa.add` turns an executable built for iOS or tvOS, device or Simulator,
-into `<name>.app` as Xcode would lay it out: an `Info.plist` with the keys
-Xcode writes, the compiled asset catalog and its app icon, and the files
-given. Signed with an identity for a device, it also packs `<name>.ipa`,
-which it can upload to TestFlight. A Mac with Xcode builds it.
+`Ipa.add` turns an executable built for iOS, tvOS or watchOS, device or
+Simulator, into `<name>.app` as Xcode would lay it out: an `Info.plist` with
+the keys Xcode writes, the compiled asset catalog and its app icon, and the
+files given. Signed with an identity for an iOS or tvOS device, it also packs
+`<name>.ipa`, which it can upload to TestFlight. A Mac with Xcode builds it.
 
 ```zig
 const out = zigbuildx.Ipa.add(b, .{
@@ -505,7 +506,8 @@ const out = zigbuildx.Ipa.add(b, .{
         .profile = "../secrets/Hello.mobileprovision", // embedded; its entitlements are signed in
     },
 });
-// out.app is the signed .app; out.ipa is the .ipa, null unless signed for a device.
+// out.app is the signed .app; out.ipa is the .ipa, null unless signed for an iOS or tvOS device.
+// out.installable is the one of them a device installs, null unless signed for a device.
 ```
 
 - **In the Simulator:** `zigbuildx.Simulator.addRun(b, .{ .app = out.app,
@@ -515,21 +517,24 @@ const out = zigbuildx.Ipa.add(b, .{
   first of its newest runtime, which it boots, shown in Xcode's Device Hub (or
   the Simulator app, in an Xcode without it). A copy already running is
   stopped first. Any target but a Simulator's fails the step.
-- **On a device:** `DeviceInstall.add` is a step that installs `out.ipa` on
-  a paired iPhone, iPad or Apple TV, over USB or Wi-Fi:
+- **On a device:** `DeviceInstall.add` is a step that installs the
+  app on a paired iPhone, iPad, Apple TV or Apple Watch, over USB or Wi-Fi.
+  It has been tried on an iPhone over USB; the others and Wi-Fi are untested:
 
   ```zig
   const device = b.option([]const u8, "device", "The device to install on") orelse "";
   b.step("device", "Install and launch on a device").dependOn(zigbuildx.DeviceInstall.add(b, .{
-      .ipa = out.ipa,
+      .ipa = out.installable, // the .ipa, or a watch's .app
       .target = target,
       .device = device, // a name, UDID, ECID, serial number or CoreDevice identifier
       .launch = true, // default: install only
   }));
   ```
 
-  - **Which device:** with `.device` empty, the only iOS (or tvOS) device in
-    reach. With several, the step fails and lists them, never choosing one.
+  - **Which device:** with `.device` empty, the only iOS (or tvOS, or
+    watchOS) device in reach. With several, the step fails and lists them,
+    never choosing one. A zigcoredevice before 1.1.0 lists no watches: update
+    the checkout, or name the watch.
   - **Signing:** the device takes an app signed for it: a development or ad hoc
     profile that lists it, or an enterprise one. From a store, that is
     `.development = true`; the App Store identity's `.ipa` is refused by the
@@ -542,12 +547,18 @@ const out = zigbuildx.Ipa.add(b, .{
     for signing: whatever that checkout holds, compiled only by a build that
     runs the step, with nothing to add to your `build.zig.zon`. While it is
     missing, that step alone fails, naming it.
-  - **Refused:** a Simulator, watchOS or other target, and a build that makes
-    no `.ipa` (`out.ipa` is null).
-- **watchOS, for the Simulator only:** `-Dtarget=aarch64-watchos.26.0-simulator`
+  - **Refused:** a Simulator or other target, and a build that signs
+    nothing for a device (`out.installable` is null). A watch's `out.ipa` is
+    always null: pass `out.installable`.
+- **watchOS:** `-Dtarget=aarch64-watchos.26.0` (or `…-simulator`)
   makes an app of the watch's own (`WKWatchOnly`), with no iPhone app beside
-  it. Only `swiftc` links SwiftUI, so there `.exe` is your Zig as a library
-  and `.linked` the executable `swiftc` made of it.
+  it. A device's is the signed `.app` alone, for `DeviceInstall`: there is no
+  `.ipa` (`out.ipa` is null) and no upload, as Apple takes a watch app only
+  inside an iPhone app's. It is an arm64 app, which an Apple Watch Series 9,
+  Ultra 2 or later runs from watchOS 26. Its profile is an iOS one that lists
+  the watch; from a store, set `.development = true`, as a watch installs no
+  app signed for the App Store. Only `swiftc` links SwiftUI, so there `.exe` is
+  your Zig as a library and `.linked` the executable `swiftc` made of it.
 - **Signing:** with `.certificate` and `.key` (or one PEM holding both, named
   for each) the app is signed for a device. Without them (`.signing = .{}`) it is signed ad hoc, as a
   Simulator runs it, with `.entitlements` naming any entitlements (an app
@@ -601,14 +612,17 @@ const out = zigbuildx.Ipa.add(b, .{
 - **Every build** rebuilds and re-signs the app, so an edited asset catalog
   or a new Xcode is always picked up.
 - **Refused** when the app is built: a bad name, identifier, version or
-  build number; a target that is not iOS, tvOS or a watchOS Simulator, or
-  states no minimum; a library as `.exe` without `.linked`; a
+  build number; a target that is not iOS, tvOS or watchOS, or
+  states no minimum, or a watch's below watchOS 26 (its Simulator takes any);
+  a device's target that is not arm64 (`arm-ios`, `x86_64-tvos`);
+  a library as `.exe` without `.linked`; a
   Simulator build given an identity, a profile without one, or half an
   identity; `.store` with a certificate, key or profile, or without
-  `.entitlements`, or `.development` without `.store`; `.upload` without
-  `.store`, or with `.development`; entitlements with any other `$(…)`, or
-  naming the team when nothing says which signs; an empty signing path (use `null` for
-  none); an `.app_icon` without `.assets`; a
+  `.entitlements`, or for a watch without `.development`; `.development`
+  without `.store`; `.upload` without `.store`, with `.development`, or for a
+  watch or a Simulator; entitlements with any other `$(…)`, or naming the team
+  when nothing says which signs; an empty signing path (use `null` for none);
+  an `.app_icon` without `.assets`; a
   file named with `=`, or named like something the bundle already holds
   (the executable, `Info.plist`, `embedded.mobileprovision`,
   `_CodeSignature`, `Assets.car`, in any case).

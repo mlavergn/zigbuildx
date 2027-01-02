@@ -117,8 +117,7 @@ pub const IpaUpload = struct {
         return null;
     }
 
-    /// Reports whether the uploader's output states an outcome, with the file's name in it or not:
-    /// `UPLOAD SUCCEEDED with no errors`, `UPLOAD 'Hello.ipa' FAILED with 1 error`.
+    /// Reports whether a line of the uploader's output states an outcome, e.g. `UPLOAD 'Hello.ipa' FAILED with 1 error`.
     ///
     /// - `text`: The output.
     /// - `result`: What the line names, `UPLOAD`.

@@ -1,5 +1,5 @@
 //! The root of zigbuildx's device tool: `install`, which puts an app on an
-//! iPhone, iPad or Apple TV with zigcoredevice linked in.
+//! iPhone, iPad, Apple TV or Apple Watch with zigcoredevice linked in.
 //!
 //! A program of its own, compiled only by a build that installs on a device
 //! (`ToolArtifact.addDevice`), so every other build, one that signs included,

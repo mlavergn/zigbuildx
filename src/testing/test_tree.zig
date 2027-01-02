@@ -185,7 +185,7 @@ pub const TestTree = struct {
     /// - `sub`: The file, relative to the scratch root.
     /// - `data`: Its contents.
     /// - Returns: IO errors.
-    pub fn write(self: *Self, sub: []const u8, data: []const u8) !void {
+    pub fn write(self: *const Self, sub: []const u8, data: []const u8) !void {
         try self.tmp.dir.createDirPath(self.io, std.Io.Dir.path.dirname(sub).?);
         try self.tmp.dir.writeFile(self.io, .{ .sub_path = sub, .data = data });
     }

@@ -138,14 +138,9 @@ pub const IpaRun = struct {
             return Self.fail("this tool was built without zigcodesign, so it cannot sign", .{});
         }
         const platform = request.platform.?;
-        if (platform.problem()) |message| {
-            return Self.fail("{s}", .{message});
-        }
         // Before anything is built: an upload asked for and refused late would have cost a signature.
-        if (request.sign or request.upload) {
-            if (Self.signingProblem(request)) |message| {
-                return Self.fail("{s}", .{message});
-            }
+        if (Self.signingProblem(request)) |message| {
+            return Self.fail("{s}", .{message});
         }
         const cwd = std.Io.Dir.cwd();
         const app = try std.Io.Dir.path.join(allocator, &.{ request.out, try allocator.print("{s}.app", .{request.name}) });
@@ -471,8 +466,7 @@ pub const IpaRun = struct {
         return ipa;
     }
 
-    /// Describes what is wrong with the signing options, as `Ipa.problem` does for the build API,
-    /// for a tool run made by hand.
+    /// Describes what is wrong with a tool run's signing options, as `Ipa.problem` does for the build API.
     ///
     /// - `request`: The app.
     /// - Returns: The message, or null when the options agree.
@@ -490,8 +484,11 @@ pub const IpaRun = struct {
         if (request.development and request.store.len == 0) {
             return "--development names the store's development identity, so it needs --store";
         }
-        if (request.ipa and !identified) {
-            return "--ipa packs an app signed with an identity, never one signed ad hoc";
+        if (request.ipa and !(request.sign and identified)) {
+            return "--ipa packs an app signed with an identity (--sign), never one unsigned or signed ad hoc";
+        }
+        if (request.ipa and !request.platform.?.packsIpa()) {
+            return "--ipa packs an iOS or tvOS app; a watch installs the .app";
         }
         if (request.upload and (!request.sign or !request.ipa or request.store.len == 0)) {
             return "--upload needs --sign, --ipa and --store, whose App Store Connect key it uploads with";
@@ -507,6 +504,9 @@ pub const IpaRun = struct {
         }
         if (request.entitlements.len == 0) {
             return "--store needs --entitlements; the profile's are never signed in from the store";
+        }
+        if (request.platform.? == .watchos and !request.development) {
+            return "--store signs a watch's app with --development alone: a watch installs none signed for the App Store";
         }
         return null;
     }
@@ -528,8 +528,7 @@ pub const IpaRun = struct {
         return std.mem.eql(u8, pattern, identifier);
     }
 
-    /// Returns a profile's entitlements bound to the app: a wildcard application
-    /// identifier (`TEAM.*`), wherever it appears, becomes the app's own, as Xcode signs it.
+    /// Returns a profile's entitlements with a wildcard application identifier (`TEAM.*`) made the app's own, wherever it appears.
     ///
     /// - `allocator`: Owns the result.
     /// - `xml`: The profile's `Entitlements`, as a plist.
@@ -613,6 +612,12 @@ test "parse reads every option and refuses an unknown one or a missing one" {
     var checked = stored;
     checked.entitlements = "app.entitlements";
     try std.testing.expectEqual(null, IpaRun.signingProblem(checked));
+    checked.platform = .watchos;
+    try std.testing.expectEqual(null, IpaRun.signingProblem(checked));
+    checked.development = false;
+    try std.testing.expect(std.mem.find(u8, IpaRun.signingProblem(checked).?, "--development alone") != null);
+    checked.platform = stored.platform;
+    checked.development = stored.development;
     checked.profile = "a.mobileprovision";
     try std.testing.expect(std.mem.find(u8, IpaRun.signingProblem(checked).?, "takes no") != null);
     checked = stored;
@@ -633,13 +638,25 @@ test "parse reads every option and refuses an unknown one or a missing one" {
     checked.store = "";
     checked.development = false;
     checked.ipa = true;
-    try std.testing.expect(std.mem.find(u8, IpaRun.signingProblem(checked).?, "never one signed ad hoc") != null);
+    try std.testing.expect(std.mem.find(u8, IpaRun.signingProblem(checked).?, "never one unsigned or signed ad hoc") != null);
     checked.ipa = false;
     checked.profile = "a.mobileprovision";
     try std.testing.expect(std.mem.find(u8, IpaRun.signingProblem(checked).?, "needs the identity") != null);
     checked.certificate = "cert.cer";
     checked.key = "key.pem";
     try std.testing.expectEqual(null, IpaRun.signingProblem(checked));
+    checked.platform = .watchos;
+    try std.testing.expectEqual(null, IpaRun.signingProblem(checked));
+    checked.ipa = true;
+    try std.testing.expect(std.mem.find(u8, IpaRun.signingProblem(checked).?, "a watch installs the .app") != null);
+    // Without `--sign` the identity is never used, so nothing is packed for any platform.
+    checked.sign = false;
+    for (std.enums.values(mod.IpaPlatform)) |platform| {
+        checked.platform = platform;
+        try std.testing.expect(IpaRun.signingProblem(checked) != null);
+    }
+    checked.sign = true;
+    checked.ipa = false;
     checked.platform = .appletvsimulator;
     try std.testing.expect(std.mem.find(u8, IpaRun.signingProblem(checked).?, "Simulator build is signed ad hoc") != null);
     checked.key = "";

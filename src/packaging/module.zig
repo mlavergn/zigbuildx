@@ -18,7 +18,7 @@ pub const DeveloperIdFile = @import("developer_id_file.zig").DeveloperIdFile;
 pub const DeveloperIdProgram = @import("developer_id_program.zig").DeveloperIdProgram;
 /// What the signing tool's `developer-id` command line asks for.
 pub const DeveloperIdRequest = @import("developer_id_request.zig").DeveloperIdRequest;
-/// Installs an `.ipa` on an iPhone, iPad or Apple TV.
+/// Installs an app on an iPhone, iPad, Apple TV or Apple Watch.
 pub const DeviceInstall = @import("device_install.zig").DeviceInstall;
 /// What `DeviceInstall.add` installs, and where.
 pub const DeviceInstallOptions = @import("device_install.zig").DeviceInstallOptions;
@@ -28,7 +28,7 @@ pub const Dmg = @import("dmg.zig").Dmg;
 pub const EntitlementsTemplate = @import("entitlements_template.zig").EntitlementsTemplate;
 /// A variable an entitlements file may name.
 pub const EntitlementsVariable = @import("entitlements_template.zig").EntitlementsVariable;
-/// Builds an iOS, tvOS or watchOS Simulator app and, signed for an iOS or tvOS device, its `.ipa`.
+/// Builds an iOS, tvOS or watchOS app and, signed for an iOS or tvOS device, its `.ipa`.
 pub const Ipa = @import("ipa.zig").Ipa;
 /// What `Ipa.add` builds.
 pub const IpaOptions = @import("ipa.zig").IpaOptions;

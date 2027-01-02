@@ -246,7 +246,7 @@ const TestFolder = struct {
     /// - `self`: The folder.
     /// - `name`: The secret's folder.
     /// - Returns: Its lock, held; IO errors.
-    fn abandon(self: *Self, name: []const u8) !std.Io.File {
+    fn abandon(self: *const Self, name: []const u8) !std.Io.File {
         const io = std.testing.io;
         const allocator = std.testing.allocator;
         try self.tmp.dir.createDirPath(io, name);

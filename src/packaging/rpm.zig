@@ -135,8 +135,8 @@ const RpmType = enum(u32) {
     ///
     /// - `self`: The type.
     /// - Returns: 2 for `int16`, 4 for `int32`, 1 otherwise.
-    fn alignment(self: Self) usize {
-        return switch (self) {
+    fn alignment(self: *const Self) usize {
+        return switch (self.*) {
             .int16 => 2,
             .int32 => 4,
             else => 1,

@@ -71,8 +71,7 @@ pub const IpaSign = struct {
         };
     }
 
-    /// The signing tool's log: zigbuildx's own messages as ever, and of the linked modules' only errors
-    /// and what a store's items are about to need (a certificate or profile near its end).
+    /// Logs zigbuildx's own messages, and of the linked modules' only errors and a store's certificate or profile near its end.
     ///
     /// - `level`: The message's level.
     /// - `scope`: Its scope.

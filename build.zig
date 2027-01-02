@@ -56,7 +56,7 @@ pub const InstallOptions = mod.install.InstallOptions;
 pub const UserInstall = mod.install.UserInstall;
 /// What `UserInstall.add` installs; named, for a value built outside the literal.
 pub const UserInstallOptions = mod.install.UserInstallOptions;
-/// Builds an iOS, tvOS or watchOS Simulator app and, signed for an iOS or tvOS device with zigcodesign's module, its `.ipa`.
+/// Builds an iOS, tvOS or watchOS app and, signed for an iOS or tvOS device with zigcodesign's module, its `.ipa`.
 pub const Ipa = mod.packaging.Ipa;
 /// What `Ipa.add` builds.
 pub const IpaOptions = mod.packaging.IpaOptions;
@@ -68,7 +68,7 @@ pub const IpaOutput = mod.packaging.IpaOutput;
 pub const Simulator = mod.packaging.Simulator;
 /// What `Simulator.addRun` launches; named, for a value built outside the literal.
 pub const SimulatorOptions = mod.packaging.SimulatorOptions;
-/// Installs an `.ipa` on a paired iPhone, iPad or Apple TV, as a build step; see `src/packaging/device_install.zig`.
+/// Installs an app on a paired iPhone, iPad, Apple TV or Apple Watch, as a build step; see `src/packaging/device_install.zig`.
 pub const DeviceInstall = mod.packaging.DeviceInstall;
 /// What `DeviceInstall.add` installs, and on which device; named, for a value built outside the literal.
 pub const DeviceInstallOptions = mod.packaging.DeviceInstallOptions;

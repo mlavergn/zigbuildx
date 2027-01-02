@@ -17,8 +17,8 @@ pub const AndroidAbi = enum {
     ///
     /// - `self`: The ABI.
     /// - Returns: The name, e.g. `arm64-v8a`.
-    pub fn dirName(self: Self) []const u8 {
-        return switch (self) {
+    pub fn dirName(self: *const Self) []const u8 {
+        return switch (self.*) {
             .arm64V8a => "arm64-v8a",
             .armeabiV7a => "armeabi-v7a",
             .x86_64 => "x86_64",
@@ -30,8 +30,8 @@ pub const AndroidAbi = enum {
     ///
     /// - `self`: The ABI.
     /// - Returns: The triple, e.g. `aarch64-linux-android`.
-    pub fn triple(self: Self) []const u8 {
-        return switch (self) {
+    pub fn triple(self: *const Self) []const u8 {
+        return switch (self.*) {
             .arm64V8a => "aarch64-linux-android",
             .armeabiV7a => "arm-linux-androideabi",
             .x86_64 => "x86_64-linux-android",
@@ -44,10 +44,10 @@ pub const AndroidAbi = enum {
     /// - `self`: The ABI.
     /// - `api`: The minimum Android API level.
     /// - Returns: The query.
-    pub fn query(self: Self, api: u32) std.Target.Query {
+    pub fn query(self: *const Self, api: u32) std.Target.Query {
         // The 32-bit ABIs name a CPU, since Android's baselines sit above Zig's:
         // armeabi-v7a devices are ARMv7-A with NEON (Cortex-A7), and x86 devices guarantee SSSE3.
-        return switch (self) {
+        return switch (self.*) {
             .arm64V8a => std.Target.Query{
                 .cpu_arch = .aarch64,
                 .os_tag = .linux,
