@@ -570,7 +570,7 @@ pub const Sync = struct {
     ///
     /// - `self`: The run.
     /// - `rel`: The worktree's path relative to the consumer.
-    /// - Returns: The prefix.
+    /// - Returns: The prefix; allocation errors.
     fn branchPrefix(self: *const Self, rel: []const u8) ![]const u8 {
         var prefix: std.ArrayList(u8) = .empty;
         try prefix.appendSlice(self.allocator, self.consumer);
@@ -1203,7 +1203,7 @@ pub const Sync = struct {
     ///
     /// - `self`: The run.
     /// - `dir`: The worktree's absolute path.
-    /// - Returns: The stamp's absolute path.
+    /// - Returns: The stamp's absolute path; allocation errors.
     fn stampPath(self: *const Self, dir: []const u8) ![]const u8 {
         const name = try self.allocator.print("{s}.rev", .{std.Io.Dir.path.basename(dir)});
         return std.Io.Dir.path.join(self.allocator, &.{ std.Io.Dir.path.dirname(dir).?, ".zigbuildx", name });

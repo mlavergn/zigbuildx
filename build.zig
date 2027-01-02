@@ -88,6 +88,8 @@ pub const Pkg = mod.packaging.Pkg;
 pub const PkgOptions = mod.packaging.PkgOptions;
 /// Extends Zig's generated documentation; see `src/docs/docs.zig`.
 pub const Docs = mod.docs.Docs;
+/// What `Docs.addSite` documents, and how; named, for a value built outside the literal.
+pub const DocsSiteOptions = mod.docs.DocsSiteOptions;
 
 /// Declares zigbuildx's host tool and its own test step; a consumer never calls it.
 ///
@@ -104,11 +106,25 @@ pub fn build(b: *std.Build) !void {
 
     // Installed, because an installed artifact is what `Dependency.artifact` finds
     // when an extension asks for the host tool (`src/deps/tool_artifact.zig`).
-    b.installArtifact(b.addExecutable(.{ .name = mod.deps.ToolArtifact.name, .root_module = b.createModule(.{
+    const tool = b.addExecutable(.{ .name = mod.deps.ToolArtifact.name, .root_module = b.createModule(.{
         .root_source_file = b.path("src/tool.zig"),
         .target = b.graph.host,
         .optimize = .safe,
-    }) }));
+    }) });
+    b.installArtifact(tool);
+
+    // zigbuildx's own docs; a consumer declares its own.
+    if (b.isRoot()) {
+        const site = Docs.addSiteWith(b, tool, .{
+            .name = "zigbuildx",
+            .source = b.path("src"),
+            .readme = b.path("README.md"),
+            .exclude = &.{"testing"},
+        });
+        const install_site = b.addInstallDirectory(.{ .source_dir = site, .install_dir = .prefix, .install_subdir = "site" });
+        b.step("site", "Build the DocC site of zigbuildx's source into zig-out/site (needs docc)").dependOn(&install_site.step);
+        b.step("site-serve", "Serve the DocC site on loopback").dependOn(Docs.addServeWith(b, tool, site, 0));
+    }
 
     const tests = b.addTest(.{
         .root_module = b.createModule(.{

@@ -149,7 +149,7 @@ const TestUpload = struct {
     /// - `tmp`: The scratch folder; the script writes `args` (its arguments), `key` (the key's file) and `modes` there.
     /// - `allocator`: An arena.
     /// - `reply`: The script's last lines.
-    /// - Returns: The upload's result.
+    /// - Returns: The upload's result; its errors.
     fn run(tmp: *std.testing.TmpDir, allocator: std.mem.Allocator, reply: []const u8) !?[]const u8 {
         const io = std.testing.io;
         const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);

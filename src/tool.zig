@@ -24,6 +24,7 @@ pub const Tool = struct {
         .{ .name = "deps", .run = mod.deps.Deps.command },
         .{ .name = "docs-patch", .run = mod.docs.Docs.command },
         .{ .name = "docs-serve", .run = mod.docs.DocsServer.command },
+        .{ .name = "docs-site", .run = mod.docs.DocsSite.command },
         .{ .name = "install-user", .run = mod.install.UserInstallRun.command },
         .{ .name = "ipa", .run = mod.packaging.IpaRun.command },
         .{ .name = "package", .run = mod.packaging.PackageRun.command },
@@ -81,7 +82,7 @@ pub fn main(init: std.process.Init) !void {
 // Unit Tests
 
 test "every command is unique and listed in the usage line" {
-    try std.testing.expectEqualStrings("usage: zigbuildx <command> [args]; commands: deps, docs-patch, docs-serve, install-user, ipa, package, pin, restore, vendor", Tool.usage);
+    try std.testing.expectEqualStrings("usage: zigbuildx <command> [args]; commands: deps, docs-patch, docs-serve, docs-site, install-user, ipa, package, pin, restore, vendor", Tool.usage);
     for (Tool.commands, 0..) |entry, i| {
         for (Tool.commands[i + 1 ..]) |other| {
             try std.testing.expect(!std.mem.eql(u8, entry.name, other.name));

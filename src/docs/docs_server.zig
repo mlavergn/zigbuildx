@@ -2,11 +2,10 @@ const std = @import("std");
 const log = std.log.scoped(.zigbuildx_docs_server);
 const builtin = @import("builtin");
 
-/// Serves an autodoc site on loopback, for `Docs.addServe`.
+/// Serves an autodoc or DocC site on loopback, for `Docs.addServe`.
 ///
-/// Autodoc's front end fetches `main.wasm` and `sources.tar`, which a page
-/// opened from `file://` cannot do, so the site needs an HTTP server; this one
-/// stands in for a `python3 -m http.server` the host may not have. It serves
+/// Both sites' front ends fetch their data, which a page opened from `file://`
+/// cannot do, so the site needs an HTTP server; this one stands in for a `python3 -m http.server` the host may not have. It serves
 /// one directory, answers GET and HEAD with one response per connection, and
 /// never decodes a request's path, so no request can name a file outside it.
 /// It answers only requests addressed to this machine, so a web page whose own
@@ -45,7 +44,7 @@ pub const DocsServer = struct {
         };
     }
 
-    /// `zigbuildx docs-serve <dir> [port]`: serves the autodoc site at `dir`.
+    /// `zigbuildx docs-serve <dir> [port]`: serves the docs site at `dir`.
     ///
     /// - `process_init`: The process's allocator and IO.
     /// - `args`: The command line after the program's path; `args[0]` is the command.
@@ -131,6 +130,8 @@ pub const DocsServer = struct {
             .{ ".json", "application/json" },
             .{ ".svg", "image/svg+xml" },
             .{ ".png", "image/png" },
+            .{ ".jpg", "image/jpeg" },
+            .{ ".ico", "image/x-icon" },
         };
         for (types) |entry| {
             if (std.mem.endsWith(u8, path, entry[0])) {
@@ -226,7 +227,9 @@ pub const DocsServer = struct {
         const path = Self.sitePath(request.head.target) orelse {
             return request.respond("bad request\n", .{ .status = .bad_request, .keep_alive = false });
         };
-        const body = self.root.readFileAlloc(self.io, path, self.allocator, .unlimited) catch |err| switch (err) {
+        const page = try self.pagePath(path);
+        defer self.allocator.free(page);
+        const body = self.root.readFileAlloc(self.io, page, self.allocator, .unlimited) catch |err| switch (err) {
             error.FileNotFound, error.IsDir, error.NotDir => {
                 return request.respond("not found\n", .{ .status = .not_found, .keep_alive = false });
             },
@@ -236,8 +239,20 @@ pub const DocsServer = struct {
 
         try request.respond(body, .{
             .keep_alive = false,
-            .extra_headers = &.{.{ .name = "content-type", .value = Self.contentType(path) }},
+            .extra_headers = &.{.{ .name = "content-type", .value = Self.contentType(page) }},
         });
+    }
+
+    /// Returns the file to send for a path: a directory's `index.html`, as each page of a DocC site is one.
+    ///
+    /// - `self`: The server.
+    /// - `path`: The path `sitePath` returned.
+    /// - Returns: The file's path, owned by the caller; `error.OutOfMemory`.
+    fn pagePath(self: *const Self, path: []const u8) ![]u8 {
+        const bare = std.mem.trimEnd(u8, path, "/");
+        var dir = self.root.openDir(self.io, bare, .{}) catch return self.allocator.dupe(u8, path);
+        dir.close(self.io);
+        return self.allocator.print("{s}/index.html", .{bare});
     }
 
     /// Opens `url` in the system browser; a failure is only logged.
@@ -341,6 +356,27 @@ test "serve answers while another connection sends nothing, and only requests ad
     try TestSite.expectStatus(address, "host: LocalHost\r\n", "200");
     try TestSite.expectStatus(address, "Host: evil.example:8000\r\n", "421");
     try TestSite.expectStatus(address, "", "421");
+}
+
+test "pagePath serves a directory's index.html, and leaves any other path alone" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "docs/page");
+    try tmp.dir.writeFile(io, .{ .sub_path = "docs/app.js", .data = "" });
+    const server = try DocsServer.init(allocator, io, tmp.dir, 0);
+    const cases = [_][2][]const u8{
+        .{ "docs/page", "docs/page/index.html" },
+        .{ "docs/page/", "docs/page/index.html" },
+        .{ "docs/app.js", "docs/app.js" },
+        .{ "docs/none/", "docs/none/" },
+    };
+    for (cases) |case| {
+        const page = try server.pagePath(case[0]);
+        defer allocator.free(page);
+        try std.testing.expectEqualStrings(case[1], page);
+    }
 }
 
 test "isLoopbackHost takes this machine's names alone" {

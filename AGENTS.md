@@ -78,6 +78,8 @@ imported from other projects' `build.zig` instead of copied into each one.
   test-device -Ddevice-checkouts=<its parent>`. Not part of `validate`. Run it
   after changing `DeviceInstall`, `DeviceInstallRun`, `TimedRunner` or
   `Checkouts`, or when zigcoredevice's API changes.
+- `zig build site`: zigbuildx's own DocC site, into `zig-out/site` (`site-serve`
+  serves it). It needs `docc`; the unit test that runs `docc` skips without it.
 - `make tag`: tags `v<.version>` and pushes it; `zigbuildx-pin` finds
   releases by that tag.
 - `make vendor`: the test "vendor end to end" in `src/deps/vendor.zig`, which
@@ -205,6 +207,13 @@ zig fetch --save=zigbuildx ../zigbuildx   # from the scratch package
   signature. Installing it runs its scripts as root, so that is the owner's to
   try: a new shell finds the program, a second install replaces the first, and
   `uninstall.sh` leaves nothing.
+- **`Docs.addSite`:** a scratch consumer with a `src/module.zig`, a module in a
+  directory and a README: `zig build site` writes an `index.html` that leads to
+  `documentation/<name>/`; an edited comment shows after a second build;
+  `.public_only` and `.exclude` drop their pages (from a fresh `zig-out/site`);
+  an `.exclude` that is not there fails, naming it;
+  a `.name` with a hyphen fails with its message; and a `site-serve` step
+  answers for a page's directory.
 - **Android:** no SDK is installed, and none should be. Point `ANDROID_HOME`
   at a fake tree holding `ndk/<v>/toolchains/llvm/prebuilt/<host>/sysroot`;
   linking libc needs the real NDK, so check `configure` from the failing
@@ -235,7 +244,7 @@ build.zig              the public surface: re-exports Deps, Git, Xcode, Swift,
                        InstallType, UserInstall, UserInstallOptions, Ipa, IpaOptions, IpaSigning, IpaOutput,
                        Simulator, SimulatorOptions, DeviceInstall, DeviceInstallOptions,
                        Authenticode, AuthenticodeOptions, DeveloperId, DeveloperIdOptions,
-                       DeveloperIdProgram, Pkg, PkgOptions and Docs;
+                       DeveloperIdProgram, Pkg, PkgOptions, Docs and DocsSiteOptions;
                        installs the host tool (and, with `-Dsigning-checkouts`, the signing tool;
                        with `-Ddevice-checkouts`, the device tool)
 src/module.zig         the barrel the tests compile: each folder as a namespace
@@ -339,8 +348,21 @@ src/install/           where a product installs for one user
                        the user running the build (UserInstallOptions beside it)
   user_install_run.zig UserInstallRun: the host tool's `install-user` command
 src/docs/
-  docs.zig             Docs: autodoc with private declarations, and `addServe`
+  docs.zig             Docs: autodoc with private declarations, `addSite` and `addServe`
+                       (DocsSiteOptions beside it)
   docs_server.zig      DocsServer: the host tool's `docs-serve`, a loopback static server
+  docs_site.zig        DocsSite: the host tool's `docs-site`, which runs Apple's `docc`
+  symbol.zig           Symbol: one declaration
+  symbol_collector.zig SymbolCollector: parses a source directory; modules, declarations and
+                       what names refer to (SymbolFile, SymbolScope beside it)
+  symbol_comment.zig   SymbolComment: a doc comment as the Markdown DocC reads
+  symbol_fragment.zig  SymbolFragment: one piece of a signature
+  symbol_fragment_kind.zig SymbolFragmentKind: what a piece is, by DocC's names
+  symbol_fragments.zig SymbolFragments: a signature in pieces DocC colors and links
+  symbol_graph.zig     SymbolGraph: the symbol graph JSON and the catalog `docc` reads
+  symbol_kind.zig      SymbolKind: what a declaration is, its label and DocC's name for it
+  symbol_target.zig    SymbolTarget: what a name leads to
+  README.md            the two sites at a glance: entry points, pipeline and tradeoffs
 src/core/              generic helpers (see *Generic helpers stay generic*)
   checkouts.zig        Checkouts: packages checked out beside the consumer, whose modules
                        a host tool links
@@ -354,6 +376,7 @@ src/testing/
   test_ar_members.zig  TestArMembers: an `ar` archive's members, for `Deb`'s tests
   test_fetched.zig     TestFetched: a package table entry on disk, for `PackageTable`'s
   test_outcome.zig     TestOutcome: what a child process did, for `Vendor`'s end-to-end test
+  test_symbol_graph.zig TestSymbolGraph: a symbol graph's JSON, for `SymbolGraph`'s tests
   test_tree.zig        TestTree: git repositories and a consumer, for the tests
   test_unfetched.zig   TestUnfetched: a package table entry not fetched yet, for `PackageTable`'s
   zip_builder.zig      ZipBuilder: in-memory zips for the tests
@@ -1229,6 +1252,33 @@ additions to ZIGSTYLE:
 - **`Docs.includePrivate`:** the host tool's `docs-patch` copies the autodoc
   site and flips the two `include_private` call sites in `main.js`; each
   pattern must occur once, so a changed front end fails the build.
+- **`Docs.addSite`:** the host tool's `docs-site` parses the source
+  (`SymbolCollector`), writes a symbol graph, the JSON a compiler hands DocC,
+  and a catalog (`SymbolGraph`), then runs `docc convert` (`xcrun --find docc`
+  on a Mac, else `PATH`). The step has side effects, since Zig does not track a
+  directory argument's files. It reads syntax alone: `@import`s, aliases and
+  paths of names are followed, a type a generic function returns is not.
+  - **A re-export has no page** when it keeps the name of what it names; its
+    comment stands in when the real declaration has none, a private one's never
+    with `.public_only`. An alias under another name has a page.
+  - **An `.exclude` that names no directory fails** (`readTree` returns it before
+    it parses anything), or a misspelled one would publish what it should hide. A
+    symlink is never followed, so naming one is no mistake.
+  - **Zig parses a union's bare field (`idle`) as a tuple's type**
+    (`tuple_like`), so only a struct's are taken for a tuple's.
+  - **DocC drops a symbol whose kind it does not know, silently,** so a module
+    is a `namespace`, an error set an `enum`, and a type function a `struct`,
+    each with its own label. The end-to-end test in `docs_site.zig` counts pages.
+  - **Siblings of one name** (two files' `main`) are told apart in a link by
+    kind (`net-namespace`), and not linked when that is shared too.
+  - **DocC misreads some of Zig's Markdown:** `<name>` is HTML, a line that
+    starts with `@` a directive, and double backticks a symbol link, so
+    `SymbolComment` escapes them (but not a README's HTML), and turns relative
+    links into text.
+  - DocC leaves the site's first page empty; `docs-site` writes one that leads
+    to the project's.
+  `build.zig` builds zigbuildx's own with `addSiteWith`, as `ToolArtifact.add`
+  finds only a dependency.
 - **`Docs.addServe`:** a `has_side_effects` Run of the host tool's
   `docs-serve <dir> [port]` (`DocsServer`), since autodoc's front end fetches
   `main.wasm` and `sources.tar`, which a `file://` page cannot. It binds
@@ -1239,8 +1289,10 @@ additions to ZIGSTYLE:
   browser opens some it never uses, and one that sends nothing would hold up the
   rest. A request whose `Host` is not `127.0.0.1` or `localhost` gets a 421
   (`isLoopbackHost`), or a web page whose name is made to resolve here (DNS
-  rebinding) could read the docs, private source included. `sitePath` never percent-decodes a target and refuses an
-  absolute path, `..`, a backslash or a colon, so no request leaves the site.
+  rebinding) could read the docs, private source included. A directory is
+  answered with its `index.html` (`pagePath`), as DocC's pages are. `sitePath`
+  never percent-decodes a target and refuses an absolute path, `..`, a backslash
+  or a colon, so no request leaves the site.
 
 ## Project-state heads-ups
 
@@ -1286,7 +1338,9 @@ additions to ZIGSTYLE:
 - **rpm 6 refuses unsigned packages** (`%_pkgverify_level` is `all`):
   `rpm -i` fails with "no signature" unless given `--nosignature`, while
   `dnf install ./x.rpm` warns and installs. Signing stays a packager's.
-- **Compatibility:** 9.1.0 builds and signs a watchOS app for a device, and
+- **Compatibility:** 9.2.0 adds `Docs.addSite`, `DocsSiteOptions` and the host
+  tool's `docs-site` command, and `docs-serve` answers for a directory with its
+  `index.html`. Nothing else changes. 9.1.0 builds and signs a watchOS app for a device, and
   `DeviceInstall` installs it; `IpaOutput.installable` is new. A sole watch is
   found unnamed only with a zigcoredevice of 1.1.0 or later, the first to list
   watches. A watchOS device target, once refused, builds. An iOS or tvOS

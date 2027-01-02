@@ -104,7 +104,7 @@ pub const Stage = struct {
     /// - `io`: IO for the filesystem and the children.
     /// - `root`: The consumer's absolute root.
     /// - `zig`: The `zig` executable, `b.graph.zig_exe` in a build.
-    /// - Returns: The run.
+    /// - Returns: The run; allocation errors.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, root: []const u8, zig: []const u8) !Self {
         const work = try std.Io.Dir.path.join(allocator, &.{ root, ".zig-cache", "zigbuildx-dist" });
         return Self{

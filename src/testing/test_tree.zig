@@ -60,7 +60,7 @@ pub const TestTree = struct {
     ///
     /// - `self`: The fixture.
     /// - `sub`: A path inside it.
-    /// - Returns: The absolute path.
+    /// - Returns: The absolute path; allocation errors.
     pub fn path(self: *Self, sub: []const u8) ![]const u8 {
         return std.Io.Dir.path.join(self.allocator(), &.{ self.root, sub });
     }
@@ -96,7 +96,7 @@ pub const TestTree = struct {
     /// - `self`: The fixture.
     /// - `name`: The dependency.
     /// - `extra`: More fields, e.g. `.tag = "v1",`.
-    /// - Returns: The text.
+    /// - Returns: The text; allocation errors.
     pub fn dep(self: *Self, name: []const u8, extra: []const u8) ![]const u8 {
         return self.allocator().print(".{s} = .{{ .path = \"deps/{s}\", .clone = \"{s}/origin/{s}\", {s} }},", .{ name, name, self.root, name, extra });
     }
@@ -105,7 +105,7 @@ pub const TestTree = struct {
     ///
     /// - `self`: The fixture.
     /// - `name`: The dependency.
-    /// - Returns: The text.
+    /// - Returns: The text; allocation errors.
     pub fn sibling(self: *Self, name: []const u8) ![]const u8 {
         return self.allocator().print(".{s} = .{{ .path = \"../{s}\", .clone = \"{s}/origin/{s}\" }},", .{ name, name, self.root, name });
     }
@@ -135,7 +135,7 @@ pub const TestTree = struct {
     /// - `self`: The fixture.
     /// - `name`: The dependency.
     /// - `extra`: More fields, e.g. `.tag = "v1",`.
-    /// - Returns: The text.
+    /// - Returns: The text; allocation errors.
     pub fn siblingWith(self: *Self, name: []const u8, extra: []const u8) ![]const u8 {
         return self.allocator().print(".{s} = .{{ .path = \"../{s}\", .clone = \"{s}/origin/{s}\", {s} }},", .{ name, name, self.root, name, extra });
     }

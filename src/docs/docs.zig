@@ -1,6 +1,22 @@
 const std = @import("std");
 const log = std.log.scoped(.zigbuildx_docs);
 const zigbuildx = @import("../module.zig");
+const mod = @import("module.zig");
+
+/// What `Docs.addSite` documents, and how.
+pub const DocsSiteOptions = struct {
+    const Self = @This();
+    /// The project's name, a Zig identifier: the title, and the first part of every URL.
+    name: []const u8,
+    /// The directory holding the source.
+    source: std.Build.LazyPath,
+    /// The README whose tagline and `## Overview` introduce the project; the `//!` comment of its `module.zig` does when null.
+    readme: ?std.Build.LazyPath = null,
+    /// Directories left out, relative to `source`, such as test fixtures; one that is not there fails the build.
+    exclude: []const []const u8 = &.{},
+    /// Whether to leave out what is not `pub`, or is inside a type that is not.
+    public_only: bool = false,
+};
 
 /// Extends Zig's generated documentation.
 ///
@@ -12,6 +28,9 @@ const zigbuildx = @import("../module.zig");
 ///
 /// The patching is done by the host tool's `docs-patch` command, which copies
 /// an autodoc site, patching its `main.js`.
+///
+/// `addSite` builds another site instead, which looks like Apple's: the
+/// `docs-site` command reads the source and has Apple's `docc` render it.
 pub const Docs = struct {
     const Self = @This();
 
@@ -36,14 +55,63 @@ pub const Docs = struct {
         return run.addOutputDirectoryArg2("docs", .{});
     }
 
-    /// Returns a step that serves autodoc site `docs` on loopback, opening it in the browser, until interrupted.
+    /// Returns a DocC site of a project's source, private declarations included.
+    /// Needs `docc` when it is built: from Xcode, or a Swift toolchain on `PATH`.
     ///
     /// - `b`: The build graph.
-    /// - `docs`: A site, from `getEmittedDocs()` or `includePrivate`.
+    /// - `options`: What to document, and how.
+    /// - Returns: The site's directory, for `b.addInstallDirectory` and `addServe`.
+    pub fn addSite(b: *std.Build, options: DocsSiteOptions) std.Build.LazyPath {
+        return Self.addSiteWith(b, zigbuildx.deps.ToolArtifact.add(b), options);
+    }
+
+    /// Returns a DocC site built by a given host tool, for zigbuildx's own build, which is no dependency of itself.
+    ///
+    /// - `b`: The build graph.
+    /// - `tool`: The host tool.
+    /// - `options`: What to document, and how.
+    /// - Returns: The site's directory.
+    pub fn addSiteWith(b: *std.Build, tool: *std.Build.Step.Compile, options: DocsSiteOptions) std.Build.LazyPath {
+        const run = b.addRunArtifact(tool);
+        run.setName("docs site");
+        run.addArg("docs-site");
+        run.addDirectoryArg2(options.source, .{});
+        _ = run.addOutputDirectoryArg2("work", .{});
+        const site = run.addOutputDirectoryArg2("site", .{});
+        run.addArg(options.name);
+        if (options.readme) |readme| {
+            run.addFileArg2(readme, .{ .prefix = mod.DocsSite.readme_prefix });
+        }
+        for (options.exclude) |dir| {
+            run.addArg(b.fmt("{s}{s}", .{ mod.DocsSite.exclude_prefix, dir }));
+        }
+        if (options.public_only) {
+            run.addArg(mod.DocsSite.public_only_flag);
+        }
+        // Zig does not track the files in a directory argument, so a cached site would outlive its source.
+        run.has_side_effects = true;
+        return site;
+    }
+
+    /// Returns a step that serves docs site `docs` on loopback, opening it in the browser, until interrupted.
+    ///
+    /// - `b`: The build graph.
+    /// - `docs`: A site, from `getEmittedDocs()`, `includePrivate` or `addSite`.
     /// - `port`: The port, or 0 for one the OS picks.
     /// - Returns: The step, for a consumer's `b.step("docs-serve", …)` to depend on.
     pub fn addServe(b: *std.Build, docs: std.Build.LazyPath, port: u16) *std.Build.Step {
-        const run = b.addRunArtifact(zigbuildx.deps.ToolArtifact.add(b));
+        return Self.addServeWith(b, zigbuildx.deps.ToolArtifact.add(b), docs, port);
+    }
+
+    /// Returns a step that serves a docs site with a given host tool, for zigbuildx's own build.
+    ///
+    /// - `b`: The build graph.
+    /// - `tool`: The host tool.
+    /// - `docs`: The site.
+    /// - `port`: The port, or 0 for one the OS picks.
+    /// - Returns: The step.
+    pub fn addServeWith(b: *std.Build, tool: *std.Build.Step.Compile, docs: std.Build.LazyPath, port: u16) *std.Build.Step {
+        const run = b.addRunArtifact(tool);
         run.setName("docs serve");
         run.addArg("docs-serve");
         run.addDirectoryArg2(docs, .{});

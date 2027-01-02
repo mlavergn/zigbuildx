@@ -43,7 +43,7 @@ pub const Stamp = struct {
     ///
     /// - `self`: The stamp.
     /// - `allocator`: Allocator for the text.
-    /// - Returns: The text, owned by the caller.
+    /// - Returns: The text, owned by the caller; allocation errors.
     pub fn serialize(self: *const Self, allocator: std.mem.Allocator) ![]u8 {
         return allocator.print("{t}\n{s}\n{s}\n{s}\n{s}\n", .{ self.pin.kind, self.pin.value, self.sha, self.branch, self.checkout });
     }

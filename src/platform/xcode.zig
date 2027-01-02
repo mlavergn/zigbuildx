@@ -299,7 +299,7 @@ pub const Xcode = struct {
     ///
     /// - `allocator`: Allocator for the name.
     /// - `target`: An Apple target.
-    /// - Returns: The OS, with `-simulator` for the simulator ABI (`ios-simulator`), owned by the caller.
+    /// - Returns: The OS, with `-simulator` for the simulator ABI (`ios-simulator`), owned by the caller; allocation errors.
     fn platformName(allocator: std.mem.Allocator, target: std.Target) ![]u8 {
         const suffix = if (target.abi == .simulator) "-simulator" else "";
         return allocator.print("{t}{s}", .{ target.os.tag, suffix });
@@ -328,7 +328,7 @@ pub const Xcode = struct {
     /// Returns the libc file describing the resolved SDK's C library.
     ///
     /// - `self`: A handle with `sdk` and `libraries` set.
-    /// - Returns: The file's text, owned by `self.allocator`.
+    /// - Returns: The file's text, owned by `self.allocator`; allocation errors.
     fn libCText(self: *const Self) ![]u8 {
         const include = try std.Io.Dir.path.join(self.allocator, &.{ self.sdk, "usr", "include" });
         defer self.allocator.free(include);

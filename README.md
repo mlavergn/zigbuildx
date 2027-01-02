@@ -40,7 +40,7 @@ It covers three jobs:
 | `DeveloperId` | Signs macOS programs (plain executables) with a Developer ID Application certificate |
 | `Pkg` | Builds a signed macOS installer (`.pkg`) that installs command line programs under `/usr/local` and puts them on `PATH` |
 | `Android` | Builds Android native libraries against the NDK |
-| `Docs` | Includes private declarations in Zig's generated documentation, and serves the site locally |
+| `Docs` | Includes private declarations in Zig's generated documentation, builds a site in the style of Apple's with `docc`, and serves either locally |
 
 ### What it is not
 
@@ -92,6 +92,8 @@ It covers three jobs:
   - `DeveloperId`: a Mac, the same four checkouts, a Developer ID Application
     certificate, and network access while it signs, for Apple's time stamp.
   - `Pkg`: what `DeveloperId` needs, and a Developer ID Installer certificate.
+  - `Docs`: nothing; Apple's `docc` for `Docs.addSite`, from Xcode or a Swift
+    toolchain on `PATH`.
 
 ## Setup
 
@@ -777,6 +779,42 @@ const docs = zigbuildx.Docs.includePrivate(b, lib.getEmittedDocs());
 // It answers only as 127.0.0.1 or localhost, not under another name for this machine.
 b.step("docs-serve", "Serve the docs").dependOn(zigbuildx.Docs.addServe(b, docs, 0));
 ```
+
+`Docs.addSite` builds a second kind of site, in the style of Apple's
+documentation: a page for each declaration, a sidebar to browse and filter
+them, and links between types.
+
+```zig
+if (b.isRoot()) {
+    const site = zigbuildx.Docs.addSite(b, .{
+        .name = "mylib",
+        .source = b.path("src"),
+        .readme = b.path("README.md"),
+        .exclude = &.{"testing"}, // directories under src to leave out
+    });
+    const install_site = b.addInstallDirectory(.{ .source_dir = site, .install_dir = .prefix, .install_subdir = "site" });
+    b.step("site", "Build the docs site").dependOn(&install_site.step);
+    b.step("site-serve", "Serve the docs site").dependOn(zigbuildx.Docs.addServe(b, site, 0));
+}
+```
+
+- **It needs Apple's `docc`,** from Xcode or a Swift toolchain on `PATH`,
+  when the site is built; no other step does.
+- **`.name`** is a Zig identifier: the title, and the first part of every URL.
+- **Everything is listed,** private and undocumented declarations included;
+  only a `pub` in the signature tells them apart. `.public_only = true` leaves
+  out what is not `pub`, and anything inside a type that is not.
+- **`.exclude`** names directories under `.source`; one that is not there fails
+  the build, so a misspelled name never publishes what it was meant to hide.
+- **Each directory with a `module.zig` is a module** with a page of its own,
+  introduced by its `//!` comment. A declaration is listed once, in the module
+  that defines it, however many barrels re-export it.
+- **The README's tagline and `## Overview`** introduce the project.
+- **Left out:** whatever follows a file's `// Unit Tests` comment, imports,
+  `Self`, and scoped loggers.
+- **To publish it,** copy the directory to the root of any static host. Delete
+  `zig-out/site` and build again first: installing never removes a page an
+  earlier build left, which may be of a private declaration.
 
 ## Build routes
 
